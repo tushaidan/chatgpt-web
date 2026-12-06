@@ -1,0 +1,643 @@
+import { TOPOLOGY } from "./topology-data.js";
+
+const SVG_NS = "http://www.w3.org/2000/svg";
+const { nodes, links, incidents, frames, notes, layers } = TOPOLOGY;
+const nodeById = new Map(nodes.map((n) => [n.id, n]));
+const linkById = new Map(links.map((l) => [l.id, l]));
+const incidentById = new Map(incidents.map((i) => [i.id, i]));
+const layerName = new Map(layers.map((l) => [l.id, l.name]));
+
+const STATUS_TEXT = { healthy: "健康", degraded: "降级", down: "故障" };
+const KIND_STYLE = {
+  请求路径: "request",
+  调度: "schedule",
+  PCIe: "pcie",
+  NVLink: "nvlink",
+  光链路: "optical",
+  RDMA: "rdma",
+};
+
+const FILTERS = [
+  { id: "all", name: "全部" },
+  { id: "entry", name: "请求入口" },
+  { id: "gateway", name: "AI 网关" },
+  { id: "inference", name: "模型推理" },
+  { id: "fabric", name: "高速互联" },
+  { id: "abnormal", name: "仅异常" },
+];
+
+const state = {
+  selectedId: null,
+  query: "",
+  layer: "all",
+  active: 0,
+  scroll: false,
+  resultsOpen: false,
+};
+
+const svg = document.getElementById("topo");
+const detail = document.getElementById("detail");
+const resultsEl = document.getElementById("results");
+const search = document.getElementById("q");
+const chipsEl = document.getElementById("chips");
+const incidentEl = document.getElementById("incidents");
+const statsEl = document.getElementById("stats");
+const live = document.getElementById("live");
+
+function el(name, attrs, parent) {
+  const node = document.createElementNS(SVG_NS, name);
+  for (const [key, value] of Object.entries(attrs)) {
+    if (value != null) node.setAttribute(key, value);
+  }
+  if (parent) parent.appendChild(node);
+  return node;
+}
+
+function itemOf(id) {
+  return nodeById.get(id) || linkById.get(id) || null;
+}
+
+function isLink(item) {
+  return Boolean(item?.from);
+}
+
+function norm(value) {
+  return String(value || "").toLowerCase().replace(/\s+/g, "");
+}
+
+function haystack(item) {
+  const incident = incidentById.get(item.incidentId);
+  return norm([
+    item.id,
+    item.name,
+    item.kind,
+    layerName.get(item.layer),
+    item.role,
+    ...(item.lines || []),
+    ...(item.symptoms || []),
+    incident?.title,
+    incident?.impact,
+    incident?.detail,
+  ].filter(Boolean).join("\n"));
+}
+
+function itemLayers(item) {
+  if (!isLink(item)) return [item.layer];
+  return [item.layer, nodeById.get(item.from)?.layer, nodeById.get(item.to)?.layer].filter(Boolean);
+}
+
+function passes(item) {
+  if (state.layer === "abnormal") {
+    if (item.status === "healthy") return false;
+  } else if (state.layer !== "all" && !itemLayers(item).includes(state.layer)) {
+    return false;
+  }
+  if (state.query && !haystack(item).includes(norm(state.query))) return false;
+  return true;
+}
+
+function filtering() {
+  return state.layer !== "all" || state.query.length > 0;
+}
+
+function relatedIds(id) {
+  const set = new Set([id]);
+  const node = nodeById.get(id);
+  const link = linkById.get(id);
+  if (node) {
+    for (const item of links) {
+      if (item.from === id || item.to === id) {
+        set.add(item.id);
+        set.add(item.from);
+        set.add(item.to);
+      }
+    }
+    for (const related of node.related || []) set.add(related);
+  }
+  if (link) {
+    set.add(link.from);
+    set.add(link.to);
+  }
+  return set;
+}
+
+function matches() {
+  const q = norm(state.query);
+  if (!q && state.layer === "all") return [];
+  const found = [...nodes, ...links].filter(passes);
+  const rank = { down: 0, degraded: 1, healthy: 2 };
+  const score = (item) => {
+    if (!q) return 3;
+    const name = norm([item.name, ...(item.lines || [])].join(" "));
+    const symptoms = norm((item.symptoms || []).join(" "));
+    if (name.includes(q)) return 0;
+    if (symptoms.includes(q)) return 1;
+    return 2;
+  };
+  found.sort((a, b) => score(a) - score(b) || rank[a.status] - rank[b.status]);
+  return found;
+}
+
+function anchor(id, side, port = 0.5) {
+  const node = nodeById.get(id);
+  const p = port ?? 0.5;
+  if (side === "left") return [node.x, node.y + node.h * p];
+  if (side === "right") return [node.x + node.w, node.y + node.h * p];
+  if (side === "top") return [node.x + node.w * p, node.y];
+  return [node.x + node.w * p, node.y + node.h];
+}
+
+function pathOf(link) {
+  if (link.route === "points") {
+    return link.points.map((p, i) => `${i === 0 ? "M" : "L"}${p[0]} ${p[1]}`).join(" ");
+  }
+  const [x1, y1] = anchor(link.from, link.fromSide, link.fromPort);
+  const [x2, y2] = anchor(link.to, link.toSide, link.toPort);
+  if (link.route === "h") {
+    const midX = link.midX ?? (x1 + x2) / 2;
+    return `M ${x1} ${y1} H ${midX} V ${y2} H ${x2}`;
+  }
+  if (link.route === "v") {
+    const midY = link.midY ?? (y1 + y2) / 2;
+    return `M ${x1} ${y1} V ${midY} H ${x2} V ${y2}`;
+  }
+  return `M ${x1} ${y1} L ${x2} ${y2}`;
+}
+
+function visualClass(item, base) {
+  const classes = [base, `status-${item.status}`];
+  if (item.kind) classes.push(`kind-${KIND_STYLE[item.kind] || "other"}`);
+  if (state.selectedId) {
+    const related = relatedIds(state.selectedId);
+    if (item.id === state.selectedId) classes.push("is-selected");
+    else if (related.has(item.id)) classes.push("is-neighbor");
+    else if (filtering() && !passes(item)) classes.push("is-dim");
+    else classes.push("is-quiet");
+  } else if (filtering() && !passes(item)) {
+    classes.push("is-dim");
+  }
+  return classes.join(" ");
+}
+
+function lineCenters(height, count) {
+  if (count === 1) return [height / 2];
+  if (count === 2) return [height * 0.36, height * 0.72];
+  return [height * 0.28, height * 0.52, height * 0.76];
+}
+
+function renderSvg() {
+  svg.setAttribute("viewBox", TOPOLOGY.viewBox.join(" "));
+  svg.replaceChildren();
+
+  const defs = el("defs", {}, svg);
+  const marker = el("marker", {
+    id: "arrow",
+    viewBox: "0 0 10 10",
+    refX: "8",
+    refY: "5",
+    markerWidth: "7",
+    markerHeight: "7",
+    orient: "auto-start-reverse",
+  }, defs);
+  el("path", { d: "M 0 1.2 L 9 5 L 0 8.8 Z", fill: "context-stroke" }, marker);
+
+  el("rect", { x: 0, y: 0, width: 1280, height: 780, class: "board" }, svg);
+
+  for (const frame of frames) {
+    const g = el("g", { class: `frame tone-${frame.tone}` }, svg);
+    el("rect", { x: frame.x, y: frame.y, width: frame.w, height: frame.h, rx: 14 }, g);
+    if (frame.title) {
+      el("text", {
+        x: frame.x + 14,
+        y: frame.y + 20,
+        "font-size": 13,
+        "font-weight": 700,
+      }, g).textContent = frame.title;
+    }
+  }
+
+  const ranked = [...links].sort((a, b) => {
+    const rank = { healthy: 0, degraded: 1, down: 2 };
+    return rank[a.status] - rank[b.status];
+  });
+
+  for (const link of ranked) {
+    const g = el("g", {
+      id: `item-${link.id}`,
+      class: visualClass(link, "link"),
+      tabindex: "0",
+      role: "button",
+      "data-id": link.id,
+      "data-type": "link",
+      "aria-label": `${link.name}，${STATUS_TEXT[link.status]}`,
+    }, svg);
+    const d = pathOf(link);
+    el("path", { d, class: "hit" }, g);
+    const wire = el("path", { d, class: "wire" }, g);
+    const showArrow = link.arrow !== false && (link.kind === "请求路径" || link.kind === "调度");
+    if (showArrow) wire.setAttribute("marker-end", "url(#arrow)");
+    el("title", {}, g).textContent = `${link.name} · ${STATUS_TEXT[link.status]}`;
+  }
+
+  for (const node of nodes) {
+    const g = el("g", {
+      id: `item-${node.id}`,
+      class: visualClass(node, "node"),
+      tabindex: "0",
+      role: "button",
+      "data-id": node.id,
+      "data-type": "node",
+      "aria-label": `${node.name}，${layerName.get(node.layer)}，${STATUS_TEXT[node.status]}`,
+    }, svg);
+    const clipId = `clip-${node.id}`;
+    const clip = el("clipPath", { id: clipId }, defs);
+    el("rect", { x: node.x, y: node.y, width: node.w, height: node.h, rx: 8 }, clip);
+    el("rect", {
+      x: node.x,
+      y: node.y,
+      width: node.w,
+      height: node.h,
+      rx: 8,
+      class: "shape",
+    }, g);
+    el("rect", {
+      x: node.x + 1.5,
+      y: node.y + 7,
+      width: 3,
+      height: Math.max(8, node.h - 14),
+      rx: 1.5,
+      class: "accent",
+    }, g);
+    const lines = node.lines || [node.name];
+    const centers = lineCenters(node.h, lines.length);
+    lines.forEach((text, index) => {
+      const t = el("text", {
+        x: node.x + (node.w < 120 ? 8 : 12),
+        y: node.y + centers[index],
+        "font-size": index === 0 ? (node.w < 120 ? 11 : 13) : 11,
+        "font-weight": index === 0 ? 700 : 400,
+        class: index === 0 ? "label" : "sub",
+        "dominant-baseline": "middle",
+        "clip-path": `url(#${clipId})`,
+      }, g);
+      t.textContent = text;
+    });
+    el("circle", {
+      cx: node.x + node.w - 11,
+      cy: node.y + 12,
+      r: 3.4,
+      class: "dot",
+    }, g);
+    el("title", {}, g).textContent = `${node.name} · ${STATUS_TEXT[node.status]}`;
+  }
+
+  const labelLayer = el("g", { class: "labels" }, svg);
+  for (const link of links) {
+    if (!link.label || !link.labelAt) continue;
+    const [x, y] = link.labelAt;
+    const width = [...link.label].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 12 : 6.6), 16);
+    el("rect", {
+      x: x - width / 2,
+      y: y - 11,
+      width,
+      height: 18,
+      rx: 9,
+      class: "pill",
+    }, labelLayer);
+    const text = el("text", {
+      x,
+      y: y + 1,
+      "text-anchor": "middle",
+      "dominant-baseline": "middle",
+      "font-size": 11,
+      "font-weight": 700,
+    }, labelLayer);
+    text.textContent = link.label;
+  }
+
+  const noteLayer = el("g", { class: "notes" }, svg);
+  for (const note of notes) {
+    const text = el("text", {
+      x: note.x,
+      y: note.y,
+      "text-anchor": "middle",
+      "font-size": 12,
+    }, noteLayer);
+    text.textContent = note.text;
+  }
+}
+
+function statusPill(status) {
+  return `<span class="pill status-${status}">${STATUS_TEXT[status]}</span>`;
+}
+
+function renderDetail() {
+  const item = itemOf(state.selectedId);
+  if (!item) {
+    const down = nodes.filter((n) => n.status === "down").length;
+    const degraded = nodes.filter((n) => n.status === "degraded").length;
+    detail.innerHTML = `
+      <div class="detail-kicker">先看全图，再往下查</div>
+      <h2>这条链路怎么读</h2>
+      <p class="lead">从左到右是一次推理请求的逻辑路径，下方是请求落地的 GPU 服务器，以及机内、机间的互联。这是样例拓扑，不是实时集群。</p>
+      <ol class="steps">
+        <li><b>请求入口</b>谁在调用：客服、Copilot、开放平台、夜间作业。</li>
+        <li><b>AI 网关</b>接入、鉴权、令牌桶限流，再按模型把流量分开。</li>
+        <li><b>模型推理</b>在线队列和批处理队列汇入连续批处理，再落到具体实例。</li>
+        <li><b>高速互联</b>机内灰虚线是 PCIe，绿线是 NVLink；机间紫线是光模块，青色折线是 RoCE / GPUDirect。</li>
+      </ol>
+      <p class="lead">当前样例里有 <b>${degraded}</b> 个降级组件、<b>${down}</b> 个故障组件。点图上的节点或连线，或搜「掉卡」「429」「光功率」。</p>
+    `;
+    return;
+  }
+
+  const incident = incidentById.get(item.incidentId);
+  const layer = layerName.get(item.layer) || "跨层";
+  const neighbors = neighborEntries(item);
+  detail.innerHTML = `
+    <div class="detail-top">
+      ${statusPill(item.status)}
+      <span class="meta">${layer} · ${item.kind}</span>
+      <button type="button" class="text-btn" id="clear">清除</button>
+    </div>
+    <h2>${escapeHtml(item.name)}</h2>
+    ${incident ? incidentBlock(incident) : ""}
+    <section>
+      <h3>职责</h3>
+      <p>${escapeHtml(item.role)}</p>
+    </section>
+    <section>
+      <h3>典型故障现象</h3>
+      <ul class="symptoms">
+        ${item.symptoms.map((s) => `<li>${escapeHtml(s)}</li>`).join("")}
+      </ul>
+    </section>
+    <section>
+      <h3>${isLink(item) ? "两端" : "相邻组件"}</h3>
+      <div class="neighbors">
+        ${neighbors.map(neighborButton).join("") || "<p class=\"muted\">没有相邻组件</p>"}
+      </div>
+    </section>
+  `;
+  detail.querySelector("#clear").addEventListener("click", () => select(null));
+  detail.querySelectorAll("[data-jump]").forEach((button) => {
+    button.addEventListener("click", () => select(button.dataset.jump, true));
+  });
+}
+
+function incidentBlock(incident) {
+  return `
+    <section class="incident status-${incident.status}">
+      <h3>样例事件 · 不是实时告警</h3>
+      <p class="incident-title">${escapeHtml(incident.title)}</p>
+      <p class="meta">${escapeHtml(incident.time)}</p>
+      <p>${escapeHtml(incident.detail)}</p>
+      <p class="impact">影响：${escapeHtml(incident.impact)}</p>
+    </section>
+  `;
+}
+
+function neighborEntries(item) {
+  if (isLink(item)) {
+    return [item.from, item.to].map((id) => {
+      const node = nodeById.get(id);
+      return { id, name: node.name, status: node.status, kind: node.kind, via: "端点" };
+    });
+  }
+  const entries = [];
+  const seen = new Set();
+  for (const link of links) {
+    if (link.from !== item.id && link.to !== item.id) continue;
+    const otherId = link.from === item.id ? link.to : link.from;
+    entries.push({
+      id: link.id,
+      name: link.name,
+      status: link.status,
+      kind: "连线",
+      via: link.kind,
+    });
+    if (!seen.has(otherId)) {
+      seen.add(otherId);
+      const other = nodeById.get(otherId);
+      entries.push({ id: otherId, name: other.name, status: other.status, kind: other.kind, via: "相连" });
+    }
+  }
+  for (const id of item.related || []) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const other = nodeById.get(id);
+    entries.push({ id, name: other.name, status: other.status, kind: other.kind, via: "落地占用" });
+  }
+  const rank = { down: 0, degraded: 1, healthy: 2 };
+  entries.sort((a, b) => rank[a.status] - rank[b.status] || a.via.localeCompare(b.via, "zh"));
+  return entries;
+}
+
+function neighborButton(entry) {
+  return `<button type="button" class="neighbor status-${entry.status}" data-jump="${escapeHtml(entry.id)}">
+    <span class="dot"></span>
+    <span>
+      <strong>${escapeHtml(entry.name)}</strong>
+      <small>${escapeHtml(entry.via)} · ${escapeHtml(entry.kind)} · ${STATUS_TEXT[entry.status]}</small>
+    </span>
+  </button>`;
+}
+
+function snippet(item) {
+  const q = norm(state.query);
+  if (!q) return `${item.kind} · ${layerName.get(item.layer) || "跨层"}`;
+  const symptom = (item.symptoms || []).find((s) => norm(s).includes(q));
+  if (symptom) return symptom;
+  const incident = incidentById.get(item.incidentId);
+  if (incident && norm(`${incident.title}${incident.detail}`).includes(q)) return incident.title;
+  if (norm(item.role).includes(q)) return item.role.slice(0, 36);
+  return `${item.kind} · ${layerName.get(item.layer) || "跨层"}`;
+}
+
+function renderResults() {
+  const found = matches();
+  const show = state.resultsOpen && state.query.length > 0;
+  if (!show) {
+    resultsEl.hidden = true;
+    resultsEl.innerHTML = "";
+    return;
+  }
+  resultsEl.hidden = false;
+  if (!found.length) {
+    resultsEl.innerHTML = `<li class="empty">没有匹配。可以试「掉卡」「429」「光功率」「NVLink」。</li>`;
+    return;
+  }
+  if (state.active >= found.length) state.active = 0;
+  const visible = found.slice(0, 12);
+  resultsEl.innerHTML = visible.map((item, index) => `
+    <li>
+      <button type="button" class="hit ${index === state.active ? "is-active" : ""}" data-pick="${escapeHtml(item.id)}">
+        <span class="dot status-${item.status}"></span>
+        <span>
+          <strong>${escapeHtml(item.name)}</strong>
+          <small>${escapeHtml(snippet(item))}</small>
+        </span>
+        <em>${isLink(item) ? "连线" : "节点"}</em>
+      </button>
+    </li>
+  `).join("") + (found.length > 12 ? `<li class="more">还有 ${found.length - 12} 条，缩小关键词再看</li>` : "");
+  resultsEl.querySelectorAll("[data-pick]").forEach((button) => {
+    button.addEventListener("click", () => {
+      state.resultsOpen = false;
+      select(button.dataset.pick, true);
+    });
+  });
+}
+
+function renderChrome() {
+  chipsEl.querySelectorAll("button").forEach((button) => {
+    const on = button.dataset.layer === state.layer;
+    button.classList.toggle("is-on", on);
+    button.setAttribute("aria-pressed", String(on));
+  });
+  incidentEl.querySelectorAll("button").forEach((button) => {
+    button.classList.toggle("is-on", button.dataset.focus === state.selectedId);
+  });
+  const visibleNodes = nodes.filter((node) => !filtering() || passes(node)).length;
+  const bad = nodes.filter((node) => node.status !== "healthy").length;
+  statsEl.textContent = filtering()
+    ? `筛选后可见 ${visibleNodes} / ${nodes.length} 个节点`
+    : `${nodes.length} 个节点 · ${links.length} 条连线 · ${bad} 个异常`;
+}
+
+function render() {
+  renderSvg();
+  renderDetail();
+  renderResults();
+  renderChrome();
+  if (state.scroll && state.selectedId) {
+    const target = document.getElementById(`item-${state.selectedId}`);
+    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    if (window.matchMedia("(max-width: 1100px)").matches) {
+      detail.scrollIntoView({ block: "nearest" });
+    }
+    state.scroll = false;
+  }
+}
+
+function select(id, scroll = false) {
+  state.selectedId = id;
+  state.scroll = scroll;
+  const next = id ? `#${encodeURIComponent(id)}` : location.pathname + location.search;
+  history.replaceState(null, "", next);
+  const item = itemOf(id);
+  live.textContent = item ? `已定位到${item.name}，状态${STATUS_TEXT[item.status]}` : "已清除选择";
+  render();
+}
+
+function escapeHtml(value) {
+  return String(value)
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+function bind() {
+  chipsEl.innerHTML = FILTERS.map((filter) => `
+    <button type="button" data-layer="${filter.id}" aria-pressed="false">${filter.name}</button>
+  `).join("");
+  chipsEl.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    state.layer = button.dataset.layer;
+    state.active = 0;
+    render();
+  });
+
+  incidentEl.innerHTML = incidents.map((incident) => `
+    <button type="button" class="incident-chip status-${incident.status}" data-focus="${incident.focus}">
+      <span class="dot"></span>
+      <span>
+        <strong>${escapeHtml(incident.title)}</strong>
+        <small>${escapeHtml(incident.time)} · ${escapeHtml(incident.impact)}</small>
+      </span>
+    </button>
+  `).join("");
+  incidentEl.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    select(button.dataset.focus, true);
+  });
+
+  document.getElementById("reset").addEventListener("click", () => {
+    state.layer = "all";
+    state.query = "";
+    state.active = 0;
+    state.resultsOpen = false;
+    search.value = "";
+    select(null);
+  });
+
+  search.addEventListener("input", () => {
+    state.query = search.value.trim();
+    state.active = 0;
+    state.resultsOpen = state.query.length > 0;
+    render();
+  });
+  search.addEventListener("keydown", (event) => {
+    if (event.isComposing || event.keyCode === 229) return;
+    const found = matches().slice(0, 12);
+    if (event.key === "ArrowDown" && found.length) {
+      event.preventDefault();
+      state.active = Math.min(state.active + 1, found.length - 1);
+      renderResults();
+    } else if (event.key === "ArrowUp" && found.length) {
+      event.preventDefault();
+      state.active = Math.max(state.active - 1, 0);
+      renderResults();
+    } else if (event.key === "Enter" && found[state.active]) {
+      event.preventDefault();
+      state.resultsOpen = false;
+      select(found[state.active].id, true);
+    } else if (event.key === "Escape") {
+      state.query = "";
+      state.resultsOpen = false;
+      search.value = "";
+      select(null);
+    }
+  });
+
+  svg.addEventListener("click", (event) => {
+    const target = event.target.closest("[data-id]");
+    if (!target || !svg.contains(target)) select(null);
+    else select(target.dataset.id, false);
+  });
+  svg.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    const target = event.target.closest("[data-id]");
+    if (!target) return;
+    event.preventDefault();
+    select(target.dataset.id, false);
+  });
+
+  document.addEventListener("click", (event) => {
+    if (!event.target.closest(".search-wrap")) {
+      state.resultsOpen = false;
+      resultsEl.hidden = true;
+    }
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "/" && document.activeElement !== search) {
+      event.preventDefault();
+      search.focus();
+    }
+  });
+}
+
+function missingEndpoints() {
+  return links.filter((link) => !nodeById.get(link.from) || !nodeById.get(link.to));
+}
+
+const broken = missingEndpoints();
+if (broken.length) console.error("拓扑连线缺少端点", broken);
+
+bind();
+const initial = decodeURIComponent(location.hash.replace(/^#/, ""));
+if (itemOf(initial)) select(initial, true);
+else render();

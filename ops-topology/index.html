@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>推理链路运维拓扑</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="shell">
+    <header class="top">
+      <div>
+        <p class="eyebrow">样例拓扑 · 非实时集群</p>
+        <h1>推理链路运维拓扑</h1>
+        <p class="lede">一屏看完从调用方到 GPU 互联的推理路径。点节点或连线查职责、相邻组件和典型故障现象。图上的状态是预置样例，不是线上监控。</p>
+      </div>
+      <div class="search-wrap">
+        <label class="sr-only" for="q">按名称、层级或故障现象搜索</label>
+        <input id="q" type="search" placeholder="搜索名称、层级或现象，例如 掉卡、429、光功率" autocomplete="off" />
+        <ul id="results" hidden></ul>
+      </div>
+    </header>
+    <div class="toolbar">
+      <div class="chips" id="chips" role="group" aria-label="按层级筛选"></div>
+      <div class="legend" aria-label="图例">
+        <span><i class="mark healthy"></i>健康</span>
+        <span><i class="mark degraded"></i>降级</span>
+        <span><i class="mark down"></i>故障</span>
+        <span><i class="swatch request"></i>请求</span>
+        <span><i class="swatch schedule"></i>调度</span>
+        <span><i class="swatch pcie"></i>PCIe</span>
+        <span><i class="swatch nvlink"></i>NVLink</span>
+        <span><i class="swatch optical"></i>光模块</span>
+        <span><i class="swatch rdma"></i>RDMA</span>
+      </div>
+      <button type="button" id="reset">重置</button>
+      <span id="stats"></span>
+    </div>
+    <div class="incidents" id="incidents" aria-label="样例事件"></div>
+    <div class="body">
+      <div class="canvas-scroll" id="scroll">
+        <svg id="topo" viewBox="0 0 1280 780" role="img" aria-label="推理链路样例拓扑，从调用方经网关和模型实例，落到 GPU 服务器及其 PCIe、NVLink、光模块和 RDMA"></svg>
+      </div>
+      <aside class="detail" id="detail" aria-live="polite"></aside>
+    </div>
+  </div>
+  <div id="live" class="sr-only" aria-live="polite"></div>
+  <noscript><p>需要启用 JavaScript 才能查看这张拓扑。</p></noscript>
+  <script type="module" src="app.js"></script>
+</body>
+</html>
