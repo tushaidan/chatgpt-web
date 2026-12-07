@@ -81,6 +81,7 @@ function haystack(item) {
     item.timing?.symptom,
     item.timing?.bottleneck === "request" ? "请求瓶颈 慢请求 请求耗时" : "",
     item.timing?.bottleneck === "ttft" ? "TTFT瓶颈 慢TTFT 首token 首 token" : "",
+    ...(item.marks || []).flatMap((mark) => [mark.text, mark.cause, mark.kind]),
   ].filter(Boolean).join("\n"));
 }
 
@@ -203,6 +204,34 @@ function textWidth(value) {
   return [...value].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 12 : 6.6), 0);
 }
 
+function inlineMarks(item) {
+  return (item.marks || []).filter((mark) => mark.draw !== false && !mark.at);
+}
+
+function drawPill(parent, text, kind, x, y, anchor = "start") {
+  const width = textWidth(text) + 14;
+  const left = anchor === "middle" ? x - width / 2 : x - 4;
+  el("rect", {
+    x: left,
+    y: y - 9,
+    width,
+    height: 18,
+    rx: 4,
+    class: `metric-bg bn-${kind}`,
+  }, parent);
+  const label = el("text", {
+    x,
+    y,
+    "text-anchor": anchor,
+    "dominant-baseline": "middle",
+    "font-size": 11,
+    "font-weight": 700,
+    class: `metric bn-${kind}`,
+  }, parent);
+  label.textContent = text;
+  return width;
+}
+
 function renderSvg() {
   svg.setAttribute("viewBox", TOPOLOGY.viewBox.join(" "));
   svg.replaceChildren();
@@ -254,6 +283,10 @@ function renderSvg() {
     const wire = el("path", { d, class: "wire" }, g);
     const showArrow = link.arrow !== false && (link.kind === "请求路径" || link.kind === "调度");
     if (showArrow) wire.setAttribute("marker-end", "url(#arrow)");
+    for (const mark of link.marks || []) {
+      if (!mark.at) continue;
+      drawPill(g, mark.text, mark.kind, mark.at[0], mark.at[1], "middle");
+    }
     el("title", {}, g).textContent = `${link.name} · ${STATUS_TEXT[link.status]} · ${timingLabel(link)}`;
   }
 
@@ -278,14 +311,16 @@ function renderSvg() {
       rx: 8,
       class: "shape",
     }, g);
-    if (node.timing?.bottleneck) {
+    const pills = inlineMarks(node);
+    const ringKind = node.timing?.bottleneck || pills[0]?.kind;
+    if (ringKind) {
       el("rect", {
         x: node.x - 4,
         y: node.y - 4,
         width: node.w + 8,
         height: node.h + 8,
         rx: 11,
-        class: `bn-ring bn-${node.timing.bottleneck}`,
+        class: `bn-ring bn-${ringKind}`,
       }, g);
     }
     el("rect", {
@@ -297,32 +332,48 @@ function renderSvg() {
       class: "accent",
     }, g);
     const lines = node.lines || [node.name];
-    const centers = lineCenters(node.h, lines.length);
-    lines.forEach((text, index) => {
-      const bottleneckLine = node.timing?.bottleneck && text.includes("瓶颈");
-      const textX = node.x + (node.w < 120 ? 8 : 12);
-      if (bottleneckLine) {
-        const width = Math.min(node.w - 20, textWidth(text) + 14);
-        el("rect", {
-          x: textX - 4,
-          y: node.y + centers[index] - 9,
-          width,
-          height: 18,
-          rx: 4,
-          class: `metric-bg bn-${node.timing.bottleneck}`,
-        }, g);
+    const rowCount = pills.length ? Math.max(...pills.map((mark) => mark.row || 0)) + 1 : 0;
+    const centers = lineCenters(node.h, pills.length ? rowCount + 1 : lines.length);
+    const title = el("text", {
+      x: node.x + (node.w < 120 ? 8 : 12),
+      y: node.y + centers[0],
+      "font-size": node.w < 120 ? 11 : 13,
+      "font-weight": 700,
+      class: "label",
+      "dominant-baseline": "middle",
+      "clip-path": `url(#${clipId})`,
+    }, g);
+    title.textContent = lines[0];
+    if (pills.length) {
+      const rows = new Map();
+      for (const mark of pills) {
+        const row = mark.row || 0;
+        if (!rows.has(row)) rows.set(row, []);
+        rows.get(row).push(mark);
       }
-      const t = el("text", {
-        x: textX,
-        y: node.y + centers[index],
-        "font-size": index === 0 ? (node.w < 120 ? 11 : 13) : 11,
-        "font-weight": index === 0 || bottleneckLine ? 700 : 400,
-        class: bottleneckLine ? `metric bn-${node.timing.bottleneck}` : (index === 0 ? "label" : "sub"),
-        "dominant-baseline": "middle",
-        "clip-path": `url(#${clipId})`,
-      }, g);
-      t.textContent = text;
-    });
+      for (const [row, marks] of rows) {
+        let x = node.x + (node.w < 120 ? 8 : 12);
+        const maxRight = node.x + node.w - 16;
+        for (const mark of marks) {
+          const width = textWidth(mark.text) + 14;
+          if (x + width > maxRight + 8) break;
+          drawPill(g, mark.text, mark.kind, x, node.y + centers[row + 1]);
+          x += width + 6;
+        }
+      }
+    } else {
+      lines.slice(1).forEach((text, index) => {
+        const t = el("text", {
+          x: node.x + (node.w < 120 ? 8 : 12),
+          y: node.y + centers[index + 1],
+          "font-size": 11,
+          class: "sub",
+          "dominant-baseline": "middle",
+          "clip-path": `url(#${clipId})`,
+        }, g);
+        t.textContent = text;
+      });
+    }
     el("circle", {
       cx: node.x + node.w - 11,
       cy: node.y + 12,
@@ -374,15 +425,19 @@ function statusPill(status) {
 
 function timingLabel(item) {
   const timing = item.timing;
-  if (!timing) return "请求耗时 —，TTFT —";
-  const mark = timing.bottleneck === "request" ? "请求瓶颈，" : timing.bottleneck === "ttft" ? "TTFT 瓶颈，" : "";
-  return `${mark}请求耗时 ${formatMs(timing.requestMs)}，TTFT ${formatMs(timing.ttftMs)}`;
+  const extra = (item.marks || []).map((mark) => mark.text).join("，");
+  const base = timing
+    ? `请求耗时 ${formatMs(timing.requestMs)}，TTFT ${formatMs(timing.ttftMs)}`
+    : "请求耗时 —，TTFT —";
+  return extra ? `${base}，${extra}` : base;
 }
 
 function timingBlock(item) {
   const timing = item.timing;
   const symptom = timing?.symptom
-    || "这一跳没有单独的耗时采样。慢请求看在线推理队列，慢 TTFT 看连续批处理。";
+    || ((item.marks || []).length
+      ? "这一跳的请求耗时和 TTFT 没有单列，性能标签在下面。"
+      : "这一跳没有单独的耗时采样。慢请求看在线推理队列，慢 TTFT 看连续批处理。");
   const tag = timing?.bottleneck === "request"
     ? `<p class="timing-tag bn-request">请求瓶颈 · 慢请求样例</p>`
     : timing?.bottleneck === "ttft"
@@ -394,6 +449,20 @@ function timingBlock(item) {
       ${tag}
       <p class="timing-nums">请求耗时 <b>${formatMs(timing?.requestMs)}</b> · TTFT <b>${formatMs(timing?.ttftMs)}</b></p>
       <p>${escapeHtml(symptom)}</p>
+    </section>
+  `;
+}
+
+function marksBlock(item) {
+  const marks = (item.marks || []).filter((mark) => mark.kind !== "request" && mark.kind !== "ttft");
+  if (!marks.length) return "";
+  return `
+    <section class="timing">
+      <h3>性能标签（样例）</h3>
+      ${marks.map((mark) => `
+        <p class="timing-tag bn-${mark.kind}">${escapeHtml(mark.text)}</p>
+        <p>${escapeHtml(mark.cause)}</p>
+      `).join("")}
     </section>
   `;
 }
@@ -412,7 +481,7 @@ function renderDetail() {
         <li><b>AI 网关</b>接入、鉴权、令牌桶限流，再按模型把流量分开。</li>
         <li><b>模型推理</b>在线队列和批处理队列汇入连续批处理，再落到具体实例。</li>
         <li><b>高速互联</b>机内灰虚线是 PCIe，绿线是 NVLink；机间紫线是光模块，青色折线是 RoCE / GPUDirect。</li>
-        <li><b>耗时</b>每一跳标着请求耗时和 TTFT。橙色「请求瓶颈」是慢请求，紫色「TTFT 瓶颈」是慢首 token。</li>
+        <li><b>耗时</b>橙色是慢请求，紫色是慢首 token。同色块还有 TPOT、P99、KV 命中、prefill 挤占、显存、重试放大和 RoCE 重传。</li>
       </ol>
       <p class="lead">当前样例里有 <b>${degraded}</b> 个降级组件、<b>${down}</b> 个故障组件。点图上的节点或连线，或搜「掉卡」「429」「光功率」「慢请求」「TTFT」。</p>
     `;
@@ -430,6 +499,7 @@ function renderDetail() {
     </div>
     <h2>${escapeHtml(item.name)}</h2>
     ${timingBlock(item)}
+    ${marksBlock(item)}
     ${incident ? incidentBlock(incident) : ""}
     <section>
       <h3>职责</h3>
@@ -517,6 +587,8 @@ function snippet(item) {
   if (!q) return `${item.kind} · ${layerName.get(item.layer) || "跨层"}`;
   const symptom = (item.symptoms || []).find((s) => norm(s).includes(q));
   if (symptom) return symptom;
+  const mark = (item.marks || []).find((itemMark) => norm(`${itemMark.text}${itemMark.cause}`).includes(q));
+  if (mark) return mark.cause;
   const incident = incidentById.get(item.incidentId);
   if (incident && norm(`${incident.title}${incident.detail}`).includes(q)) return incident.title;
   if (norm(item.role).includes(q)) return item.role.slice(0, 36);

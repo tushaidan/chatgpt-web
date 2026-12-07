@@ -883,8 +883,15 @@ const HOP_TIMING = {
   "gw-limit": {
     requestMs: 5,
     ttftMs: 5,
-    lines: ["令牌桶限流", "请求 5ms · TTFT 5ms"],
-    symptom: "被丢掉的请求很快返回 429。放行的请求在这一跳也只有几毫秒，整次变慢是后面的排队。",
+    lines: ["令牌桶限流"],
+    symptom: "被丢掉的请求很快返回 429。放行的请求在这一跳只有几毫秒，变慢来自客户端重试把流量又打了回来。",
+    marks: [
+      {
+        kind: "retry",
+        text: "重试放大 3.4×",
+        cause: "429 后客户端重试，打进链路的请求变成 3.4 倍，在线队列被再次打满",
+      },
+    ],
   },
   "gw-model": {
     requestMs: 6,
@@ -896,8 +903,20 @@ const HOP_TIMING = {
     requestMs: 8200,
     ttftMs: 8200,
     bottleneck: "request",
-    lines: ["在线推理队列", "请求瓶颈 8.2s · TTFT 8.2s"],
+    lines: ["在线推理队列"],
     symptom: "慢请求样例：开放平台整次请求约 8.6s，其中 8.2s 耗在这一跳排队。模型首 token 本身约 0.3s，不是这次变慢的原因。客服路径的队列只有约 40ms。",
+    marks: [
+      {
+        kind: "request",
+        text: "请求瓶颈 8.2s",
+        cause: "开放平台整次约 8.6s，时间耗在这一跳排队",
+      },
+      {
+        kind: "p99",
+        text: "P99 9.4s",
+        cause: "尾部请求在这一跳排到 9.4s，模型本身没有变慢",
+      },
+    ],
   },
   "q-batch": {
     requestMs: 240,
@@ -909,14 +928,40 @@ const HOP_TIMING = {
     requestMs: 1600,
     ttftMs: 1600,
     bottleneck: "ttft",
-    lines: ["连续批处理", "TTFT 瓶颈 1.6s", "客服首字慢在凑 batch"],
+    lines: ["连续批处理"],
     symptom: "慢 TTFT 样例：客服首 token 约 1.9s，其中 1.6s 耗在这一跳凑 batch。队列只有几十毫秒，生成开始后也不慢。开放平台的时间主要不在这里。",
+    marks: [
+      {
+        kind: "ttft",
+        text: "TTFT 瓶颈 1.6s",
+        cause: "客服首 token 约 1.9s，时间耗在凑 batch",
+        row: 0,
+      },
+      {
+        kind: "prefill",
+        text: "prefill 挤占 73%",
+        cause: "长 prefill 占满 batch，decode 被挤到每批只剩 27%",
+        row: 1,
+      },
+    ],
   },
   "mdl-a": {
     requestMs: 320,
     ttftMs: 280,
-    lines: ["Llama-70B 实例 A", "请求 0.3s · TTFT 0.3s"],
-    symptom: "实例 A 的 prefill 约 0.28s，短回复的生成也不长。慢请求不在解码，慢 TTFT 也不在这张卡上。",
+    lines: ["Llama-70B 实例 A"],
+    symptom: "首 token 约 0.3s，所以慢请求和慢 TTFT 都不在这一跳。变慢的是后面的逐 token 解码，以及 KV 几乎没有命中。",
+    marks: [
+      {
+        kind: "tpot",
+        text: "TPOT 48ms/token",
+        cause: "解码每 token 48ms，首 token 仍约 0.3s",
+      },
+      {
+        kind: "kv",
+        text: "KV 命中 12%",
+        cause: "前缀几乎未命中，prefill 变长并挤占 decode",
+      },
+    ],
   },
   "mdl-b": {
     requestMs: null,
@@ -958,6 +1003,7 @@ for (const node of TOPOLOGY.nodes) {
     symptom: spec.symptom,
   };
   if (spec.lines) node.lines = spec.lines;
+  if (spec.marks) node.marks = spec.marks.map((mark) => ({ ...mark }));
 }
 
 for (const item of TOPOLOGY.links) {
@@ -969,6 +1015,53 @@ for (const item of TOPOLOGY.links) {
     bottleneck: spec.bottleneck || null,
     symptom: spec.symptom,
   };
+}
+
+const cloneMarks = (id) => (HOP_TIMING[id].marks || []).map((mark) => ({ ...mark, draw: false }));
+
+const extraMarks = {
+  "gpu-a3": [
+    {
+      kind: "mem",
+      text: "显存 94%",
+      cause: "KV 占到 94%，新请求开始换出，decode 变慢",
+    },
+  ],
+  "om-a": [
+    {
+      kind: "roce",
+      text: "RoCE 重传 6.2%",
+      cause: "光功率约 -12 dBm，RoCE 重传升到 6.2%",
+      draw: false,
+    },
+  ],
+};
+
+for (const [id, marks] of Object.entries(extraMarks)) {
+  const node = TOPOLOGY.nodes.find((item) => item.id === id);
+  node.marks = marks.map((mark) => ({ ...mark }));
+  if (id === "gpu-a3") node.lines = ["GPU-A3"];
+}
+
+const linkMarks = {
+  "req-limit": cloneMarks("gw-limit"),
+  "req-q-online": cloneMarks("q-online").filter((mark) => mark.kind === "p99"),
+  "req-batch-online": cloneMarks("batcher").filter((mark) => mark.kind === "prefill"),
+  "sch-a": cloneMarks("mdl-a"),
+  "pcie-a-gpu-a3": extraMarks["gpu-a3"].map((mark) => ({ ...mark, draw: false })),
+  "rdma-ab": [
+    {
+      kind: "roce",
+      text: "RoCE 重传 6.2%",
+      cause: "光模块 A 光功率约 -12 dBm，这条 RoCE 重传升到 6.2%",
+      at: [640, 530],
+    },
+  ],
+};
+
+for (const item of TOPOLOGY.links) {
+  if (!linkMarks[item.id]) continue;
+  item.marks = linkMarks[item.id].map((mark) => ({ ...mark }));
 }
 
 TOPOLOGY.cases = [

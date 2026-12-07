@@ -235,8 +235,22 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: 0.01em; }
 .bn-ring { fill: none; stroke-width: 2.5; pointer-events: none; }
 .bn-ring.bn-request { stroke: #e07000; }
 .bn-ring.bn-ttft { stroke: #a855f7; }
+.bn-ring.bn-tpot { stroke: #0f766e; }
+.bn-ring.bn-p99 { stroke: #1d4ed8; }
+.bn-ring.bn-kv { stroke: #4d7c0f; }
+.bn-ring.bn-prefill { stroke: #a21caf; }
+.bn-ring.bn-mem { stroke: #be185d; }
+.bn-ring.bn-retry { stroke: #9a3412; }
+.bn-ring.bn-roce { stroke: #0e7490; }
 .metric-bg.bn-request { fill: #e07000; }
 .metric-bg.bn-ttft { fill: #7c3aed; }
+.metric-bg.bn-tpot { fill: #0f766e; }
+.metric-bg.bn-p99 { fill: #1d4ed8; }
+.metric-bg.bn-kv { fill: #4d7c0f; }
+.metric-bg.bn-prefill { fill: #a21caf; }
+.metric-bg.bn-mem { fill: #be185d; }
+.metric-bg.bn-retry { fill: #9a3412; }
+.metric-bg.bn-roce { fill: #0e7490; }
 .node .metric { fill: #fff; }
 .node.is-selected .shape, .link.is-selected .wire { stroke: #f7fbff; stroke-width: 3; }
 .node.is-neighbor .shape { stroke-width: 2; }
@@ -311,6 +325,13 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: 0.01em; }
 }
 .timing-tag.bn-request { color: #ffd7a8; background: #e07000; }
 .timing-tag.bn-ttft { color: #fff; background: #7c3aed; }
+.timing-tag.bn-tpot { color: #fff; background: #0f766e; }
+.timing-tag.bn-p99 { color: #fff; background: #1d4ed8; }
+.timing-tag.bn-kv { color: #fff; background: #4d7c0f; }
+.timing-tag.bn-prefill { color: #fff; background: #a21caf; }
+.timing-tag.bn-mem { color: #fff; background: #be185d; }
+.timing-tag.bn-retry { color: #fff; background: #9a3412; }
+.timing-tag.bn-roce { color: #fff; background: #0e7490; }
 .neighbors { display: flex; flex-direction: column; gap: 4px; }
 .neighbor { border: 1px solid transparent; }
 .neighbor.status-down { background: rgba(255, 93, 115, 0.06); }

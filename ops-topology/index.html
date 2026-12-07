@@ -12,11 +12,11 @@
       <div>
         <p class="eyebrow">样例拓扑 · 非实时集群</p>
         <h1>推理链路运维拓扑</h1>
-        <p class="lede">一屏看完从调用方到 GPU 互联的推理路径。每一跳标着请求耗时和 TTFT。橙色是慢请求的瓶颈，紫色是慢首 token 的瓶颈。图上的数字是预置样例，不是线上监控。</p>
+        <p class="lede">一屏看完从调用方到 GPU 互联的推理路径。橙色是慢请求，紫色是慢首 token。同屏还有 TPOT、P99、KV 命中、prefill 挤占、显存、重试放大和 RoCE 重传。数字都是预置样例，不是线上监控。</p>
       </div>
       <div class="search-wrap">
         <label class="sr-only" for="q">按名称、层级或故障现象搜索</label>
-        <input id="q" type="search" placeholder="搜索名称、层级或现象，例如 掉卡、慢请求、TTFT、光功率" autocomplete="off" />
+        <input id="q" type="search" placeholder="搜索名称、层级或现象，例如 掉卡、P99、TPOT、显存、重传" autocomplete="off" />
         <ul id="results" hidden></ul>
       </div>
     </header>
