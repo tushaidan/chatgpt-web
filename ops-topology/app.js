@@ -1,7 +1,7 @@
 import { TOPOLOGY } from "./topology-data.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
-const { nodes, links, incidents, frames, notes, layers } = TOPOLOGY;
+const { nodes, links, incidents, frames, notes, layers, cases } = TOPOLOGY;
 const nodeById = new Map(nodes.map((n) => [n.id, n]));
 const linkById = new Map(links.map((l) => [l.id, l]));
 const incidentById = new Map(incidents.map((i) => [i.id, i]));
@@ -78,6 +78,9 @@ function haystack(item) {
     incident?.title,
     incident?.impact,
     incident?.detail,
+    item.timing?.symptom,
+    item.timing?.bottleneck === "request" ? "请求瓶颈 慢请求 请求耗时" : "",
+    item.timing?.bottleneck === "ttft" ? "TTFT瓶颈 慢TTFT 首token 首 token" : "",
   ].filter(Boolean).join("\n"));
 }
 
@@ -167,6 +170,7 @@ function pathOf(link) {
 function visualClass(item, base) {
   const classes = [base, `status-${item.status}`];
   if (item.kind) classes.push(`kind-${KIND_STYLE[item.kind] || "other"}`);
+  if (item.timing?.bottleneck) classes.push(`bn-${item.timing.bottleneck}`);
   if (state.selectedId) {
     const related = relatedIds(state.selectedId);
     if (item.id === state.selectedId) classes.push("is-selected");
@@ -183,6 +187,20 @@ function lineCenters(height, count) {
   if (count === 1) return [height / 2];
   if (count === 2) return [height * 0.36, height * 0.72];
   return [height * 0.28, height * 0.52, height * 0.76];
+}
+
+function formatMs(ms) {
+  if (ms == null) return "—";
+  if (ms >= 1000) {
+    const seconds = ms / 1000;
+    const text = seconds >= 10 ? seconds.toFixed(0) : seconds.toFixed(1);
+    return `${text.replace(/\.0$/, "")}s`;
+  }
+  return `${Math.round(ms)}ms`;
+}
+
+function textWidth(value) {
+  return [...value].reduce((sum, ch) => sum + (ch.charCodeAt(0) > 255 ? 12 : 6.6), 0);
 }
 
 function renderSvg() {
@@ -229,14 +247,14 @@ function renderSvg() {
       role: "button",
       "data-id": link.id,
       "data-type": "link",
-      "aria-label": `${link.name}，${STATUS_TEXT[link.status]}`,
+      "aria-label": `${link.name}，${STATUS_TEXT[link.status]}，${timingLabel(link)}`,
     }, svg);
     const d = pathOf(link);
     el("path", { d, class: "hit" }, g);
     const wire = el("path", { d, class: "wire" }, g);
     const showArrow = link.arrow !== false && (link.kind === "请求路径" || link.kind === "调度");
     if (showArrow) wire.setAttribute("marker-end", "url(#arrow)");
-    el("title", {}, g).textContent = `${link.name} · ${STATUS_TEXT[link.status]}`;
+    el("title", {}, g).textContent = `${link.name} · ${STATUS_TEXT[link.status]} · ${timingLabel(link)}`;
   }
 
   for (const node of nodes) {
@@ -247,7 +265,7 @@ function renderSvg() {
       role: "button",
       "data-id": node.id,
       "data-type": "node",
-      "aria-label": `${node.name}，${layerName.get(node.layer)}，${STATUS_TEXT[node.status]}`,
+      "aria-label": `${node.name}，${layerName.get(node.layer)}，${STATUS_TEXT[node.status]}，${timingLabel(node)}`,
     }, svg);
     const clipId = `clip-${node.id}`;
     const clip = el("clipPath", { id: clipId }, defs);
@@ -260,6 +278,16 @@ function renderSvg() {
       rx: 8,
       class: "shape",
     }, g);
+    if (node.timing?.bottleneck) {
+      el("rect", {
+        x: node.x - 4,
+        y: node.y - 4,
+        width: node.w + 8,
+        height: node.h + 8,
+        rx: 11,
+        class: `bn-ring bn-${node.timing.bottleneck}`,
+      }, g);
+    }
     el("rect", {
       x: node.x + 1.5,
       y: node.y + 7,
@@ -271,12 +299,25 @@ function renderSvg() {
     const lines = node.lines || [node.name];
     const centers = lineCenters(node.h, lines.length);
     lines.forEach((text, index) => {
+      const bottleneckLine = node.timing?.bottleneck && text.includes("瓶颈");
+      const textX = node.x + (node.w < 120 ? 8 : 12);
+      if (bottleneckLine) {
+        const width = Math.min(node.w - 20, textWidth(text) + 14);
+        el("rect", {
+          x: textX - 4,
+          y: node.y + centers[index] - 9,
+          width,
+          height: 18,
+          rx: 4,
+          class: `metric-bg bn-${node.timing.bottleneck}`,
+        }, g);
+      }
       const t = el("text", {
-        x: node.x + (node.w < 120 ? 8 : 12),
+        x: textX,
         y: node.y + centers[index],
         "font-size": index === 0 ? (node.w < 120 ? 11 : 13) : 11,
-        "font-weight": index === 0 ? 700 : 400,
-        class: index === 0 ? "label" : "sub",
+        "font-weight": index === 0 || bottleneckLine ? 700 : 400,
+        class: bottleneckLine ? `metric bn-${node.timing.bottleneck}` : (index === 0 ? "label" : "sub"),
         "dominant-baseline": "middle",
         "clip-path": `url(#${clipId})`,
       }, g);
@@ -288,7 +329,7 @@ function renderSvg() {
       r: 3.4,
       class: "dot",
     }, g);
-    el("title", {}, g).textContent = `${node.name} · ${STATUS_TEXT[node.status]}`;
+    el("title", {}, g).textContent = `${node.name} · ${STATUS_TEXT[node.status]} · ${timingLabel(node)}`;
   }
 
   const labelLayer = el("g", { class: "labels" }, svg);
@@ -331,6 +372,32 @@ function statusPill(status) {
   return `<span class="pill status-${status}">${STATUS_TEXT[status]}</span>`;
 }
 
+function timingLabel(item) {
+  const timing = item.timing;
+  if (!timing) return "请求耗时 —，TTFT —";
+  const mark = timing.bottleneck === "request" ? "请求瓶颈，" : timing.bottleneck === "ttft" ? "TTFT 瓶颈，" : "";
+  return `${mark}请求耗时 ${formatMs(timing.requestMs)}，TTFT ${formatMs(timing.ttftMs)}`;
+}
+
+function timingBlock(item) {
+  const timing = item.timing;
+  const symptom = timing?.symptom
+    || "这一跳没有单独的耗时采样。慢请求看在线推理队列，慢 TTFT 看连续批处理。";
+  const tag = timing?.bottleneck === "request"
+    ? `<p class="timing-tag bn-request">请求瓶颈 · 慢请求样例</p>`
+    : timing?.bottleneck === "ttft"
+      ? `<p class="timing-tag bn-ttft">TTFT 瓶颈 · 慢首 token 样例</p>`
+      : "";
+  return `
+    <section class="timing">
+      <h3>耗时（样例）</h3>
+      ${tag}
+      <p class="timing-nums">请求耗时 <b>${formatMs(timing?.requestMs)}</b> · TTFT <b>${formatMs(timing?.ttftMs)}</b></p>
+      <p>${escapeHtml(symptom)}</p>
+    </section>
+  `;
+}
+
 function renderDetail() {
   const item = itemOf(state.selectedId);
   if (!item) {
@@ -345,8 +412,9 @@ function renderDetail() {
         <li><b>AI 网关</b>接入、鉴权、令牌桶限流，再按模型把流量分开。</li>
         <li><b>模型推理</b>在线队列和批处理队列汇入连续批处理，再落到具体实例。</li>
         <li><b>高速互联</b>机内灰虚线是 PCIe，绿线是 NVLink；机间紫线是光模块，青色折线是 RoCE / GPUDirect。</li>
+        <li><b>耗时</b>每一跳标着请求耗时和 TTFT。橙色「请求瓶颈」是慢请求，紫色「TTFT 瓶颈」是慢首 token。</li>
       </ol>
-      <p class="lead">当前样例里有 <b>${degraded}</b> 个降级组件、<b>${down}</b> 个故障组件。点图上的节点或连线，或搜「掉卡」「429」「光功率」。</p>
+      <p class="lead">当前样例里有 <b>${degraded}</b> 个降级组件、<b>${down}</b> 个故障组件。点图上的节点或连线，或搜「掉卡」「429」「光功率」「慢请求」「TTFT」。</p>
     `;
     return;
   }
@@ -361,6 +429,7 @@ function renderDetail() {
       <button type="button" class="text-btn" id="clear">清除</button>
     </div>
     <h2>${escapeHtml(item.name)}</h2>
+    ${timingBlock(item)}
     ${incident ? incidentBlock(incident) : ""}
     <section>
       <h3>职责</h3>
@@ -498,6 +567,9 @@ function renderChrome() {
   incidentEl.querySelectorAll("button").forEach((button) => {
     button.classList.toggle("is-on", button.dataset.focus === state.selectedId);
   });
+  document.getElementById("cases").querySelectorAll("button").forEach((button) => {
+    button.classList.toggle("is-on", button.dataset.focus === state.selectedId);
+  });
   const visibleNodes = nodes.filter((node) => !filtering() || passes(node)).length;
   const bad = nodes.filter((node) => node.status !== "healthy").length;
   statsEl.textContent = filtering()
@@ -548,6 +620,19 @@ function bind() {
     state.layer = button.dataset.layer;
     state.active = 0;
     render();
+  });
+
+  const caseEl = document.getElementById("cases");
+  caseEl.innerHTML = cases.map((item) => `
+    <button type="button" class="case-chip bn-${item.kind}" data-focus="${item.focus}">
+      <strong>${escapeHtml(item.title)}</strong>
+      <small>${escapeHtml(item.summary)}</small>
+    </button>
+  `).join("");
+  caseEl.addEventListener("click", (event) => {
+    const button = event.target.closest("button");
+    if (!button) return;
+    select(button.dataset.focus, true);
   });
 
   incidentEl.innerHTML = incidents.map((incident) => `

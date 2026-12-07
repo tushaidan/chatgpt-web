@@ -838,3 +838,152 @@ link({
 });
 
 void N;
+
+/**
+ * 每一跳的样例耗时。请求耗时是请求在这一跳多待的时间，TTFT 是这一跳让首 token 多晚的时间。
+ * 两个瓶颈来自不同路径，方便对照：开放平台的慢请求堆在队列，客服的慢 TTFT 堆在凑 batch。
+ */
+const HOP_TIMING = {
+  "app-cs": {
+    requestMs: 20,
+    ttftMs: 20,
+    lines: ["客服工作台", "请求 20ms · TTFT 20ms"],
+    symptom: "客服这条样例的客户端自身只有约 20ms。首 token 慢不在这里，而在后面的连续批处理。",
+  },
+  "app-copilot": {
+    requestMs: 18,
+    ttftMs: 18,
+    lines: ["研发 Copilot", "请求 18ms · TTFT 18ms"],
+    symptom: "补全客户端自身很快。它走在线队列，但不在开放平台那条 8.2s 排队里。",
+  },
+  "app-openapi": {
+    requestMs: 35,
+    ttftMs: 35,
+    lines: ["开放平台 API", "请求 35ms · TTFT 35ms"],
+    symptom: "调用方看到整次请求约 8.6s，但这一跳只有 35ms。慢请求的时间在下游在线队列。",
+  },
+  "app-batch": {
+    requestMs: 60,
+    ttftMs: null,
+    lines: ["夜间批处理", "请求 60ms · TTFT —"],
+    symptom: "离线作业不看首 token。这一跳不是慢请求样例的瓶颈。",
+  },
+  "gw-router": {
+    requestMs: 8,
+    ttftMs: 8,
+    lines: ["接入路由", "请求 8ms · TTFT 8ms"],
+    symptom: "接入转发很快，不是慢请求或慢 TTFT 的瓶颈。",
+  },
+  "gw-auth": {
+    requestMs: 14,
+    ttftMs: 14,
+    lines: ["身份鉴权", "请求 14ms · TTFT 14ms"],
+    symptom: "鉴权通过之后请求才继续。这一跳只有十几毫秒，慢不在鉴权。",
+  },
+  "gw-limit": {
+    requestMs: 5,
+    ttftMs: 5,
+    lines: ["令牌桶限流", "请求 5ms · TTFT 5ms"],
+    symptom: "被丢掉的请求很快返回 429。放行的请求在这一跳也只有几毫秒，整次变慢是后面的排队。",
+  },
+  "gw-model": {
+    requestMs: 6,
+    ttftMs: 6,
+    lines: ["模型路由", "请求 6ms · TTFT 6ms"],
+    symptom: "选队列本身很快。开放平台被分到在线队列之后才开始长时间等待。",
+  },
+  "q-online": {
+    requestMs: 8200,
+    ttftMs: 8200,
+    bottleneck: "request",
+    lines: ["在线推理队列", "请求瓶颈 8.2s · TTFT 8.2s"],
+    symptom: "慢请求样例：开放平台整次请求约 8.6s，其中 8.2s 耗在这一跳排队。模型首 token 本身约 0.3s，不是这次变慢的原因。客服路径的队列只有约 40ms。",
+  },
+  "q-batch": {
+    requestMs: 240,
+    ttftMs: null,
+    lines: ["批处理队列", "请求 240ms · TTFT —"],
+    symptom: "离线队列可以等。它不是开放平台慢请求，也不是客服慢 TTFT 的瓶颈。",
+  },
+  batcher: {
+    requestMs: 1600,
+    ttftMs: 1600,
+    bottleneck: "ttft",
+    lines: ["连续批处理", "TTFT 瓶颈 1.6s", "客服首字慢在凑 batch"],
+    symptom: "慢 TTFT 样例：客服首 token 约 1.9s，其中 1.6s 耗在这一跳凑 batch。队列只有几十毫秒，生成开始后也不慢。开放平台的时间主要不在这里。",
+  },
+  "mdl-a": {
+    requestMs: 320,
+    ttftMs: 280,
+    lines: ["Llama-70B 实例 A", "请求 0.3s · TTFT 0.3s"],
+    symptom: "实例 A 的 prefill 约 0.28s，短回复的生成也不长。慢请求不在解码，慢 TTFT 也不在这张卡上。",
+  },
+  "mdl-b": {
+    requestMs: null,
+    ttftMs: null,
+    symptom: "实例不可用，没有有效的请求耗时和 TTFT。慢请求样例走的是仍健康的实例 A，时间耗在队列。",
+  },
+  "mdl-e": {
+    requestMs: 45,
+    ttftMs: null,
+    lines: ["BGE-M3 向量实例", "请求 45ms · TTFT —"],
+    symptom: "向量没有首 token。这一跳几十毫秒，不是两条耗时样例的瓶颈。",
+  },
+};
+
+const LINK_TIMING = {
+  "req-app-cs": HOP_TIMING["gw-router"],
+  "req-app-copilot": HOP_TIMING["gw-router"],
+  "req-app-openapi": HOP_TIMING["gw-router"],
+  "req-app-batch": HOP_TIMING["gw-router"],
+  "req-auth": HOP_TIMING["gw-auth"],
+  "req-limit": HOP_TIMING["gw-limit"],
+  "req-model": HOP_TIMING["gw-model"],
+  "req-q-online": HOP_TIMING["q-online"],
+  "req-q-batch": HOP_TIMING["q-batch"],
+  "req-batch-online": HOP_TIMING.batcher,
+  "req-batch-offline": HOP_TIMING["q-batch"],
+  "sch-a": HOP_TIMING["mdl-a"],
+  "sch-b": HOP_TIMING["mdl-b"],
+  "sch-e": HOP_TIMING["mdl-e"],
+};
+
+for (const node of TOPOLOGY.nodes) {
+  const spec = HOP_TIMING[node.id];
+  if (!spec) continue;
+  node.timing = {
+    requestMs: spec.requestMs,
+    ttftMs: spec.ttftMs,
+    bottleneck: spec.bottleneck || null,
+    symptom: spec.symptom,
+  };
+  if (spec.lines) node.lines = spec.lines;
+}
+
+for (const item of TOPOLOGY.links) {
+  const spec = LINK_TIMING[item.id];
+  if (!spec) continue;
+  item.timing = {
+    requestMs: spec.requestMs,
+    ttftMs: spec.ttftMs,
+    bottleneck: spec.bottleneck || null,
+    symptom: spec.symptom,
+  };
+}
+
+TOPOLOGY.cases = [
+  {
+    id: "slow-request",
+    kind: "request",
+    title: "慢请求",
+    focus: "q-online",
+    summary: "开放平台整次约 8.6s，瓶颈是在线队列排队 8.2s",
+  },
+  {
+    id: "slow-ttft",
+    kind: "ttft",
+    title: "慢 TTFT",
+    focus: "batcher",
+    summary: "客服首 token 约 1.9s，瓶颈是连续批处理凑 batch 1.6s",
+  },
+];

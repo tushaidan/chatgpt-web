@@ -12,11 +12,11 @@
       <div>
         <p class="eyebrow">样例拓扑 · 非实时集群</p>
         <h1>推理链路运维拓扑</h1>
-        <p class="lede">一屏看完从调用方到 GPU 互联的推理路径。点节点或连线查职责、相邻组件和典型故障现象。图上的状态是预置样例，不是线上监控。</p>
+        <p class="lede">一屏看完从调用方到 GPU 互联的推理路径。每一跳标着请求耗时和 TTFT。橙色是慢请求的瓶颈，紫色是慢首 token 的瓶颈。图上的数字是预置样例，不是线上监控。</p>
       </div>
       <div class="search-wrap">
         <label class="sr-only" for="q">按名称、层级或故障现象搜索</label>
-        <input id="q" type="search" placeholder="搜索名称、层级或现象，例如 掉卡、429、光功率" autocomplete="off" />
+        <input id="q" type="search" placeholder="搜索名称、层级或现象，例如 掉卡、慢请求、TTFT、光功率" autocomplete="off" />
         <ul id="results" hidden></ul>
       </div>
     </header>
@@ -32,10 +32,13 @@
         <span><i class="swatch nvlink"></i>NVLink</span>
         <span><i class="swatch optical"></i>光模块</span>
         <span><i class="swatch rdma"></i>RDMA</span>
+        <span><i class="mark request-bn"></i>请求瓶颈</span>
+        <span><i class="mark ttft-bn"></i>TTFT 瓶颈</span>
       </div>
       <button type="button" id="reset">重置</button>
       <span id="stats"></span>
     </div>
+    <div class="cases" id="cases" aria-label="耗时样例"></div>
     <div class="incidents" id="incidents" aria-label="样例事件"></div>
     <div class="body">
       <div class="canvas-scroll" id="scroll">
