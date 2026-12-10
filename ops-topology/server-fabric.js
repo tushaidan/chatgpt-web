@@ -90,16 +90,16 @@ function socketNodes(prefix, originX, socketName, iodName, numaStart, profile, s
   const ddrShown = profile.ddr.slice(numaStart, numaStart + 4);
   const numaName = (index) => `NUMA${numaStart + index}`;
   const ddrSlots = [
-    { x: x + 28, y: 78, numa: 0 },
-    { x: x + 430, y: 78, numa: 1 },
-    { x: x + 28, y: 126, numa: 2 },
-    { x: x + 430, y: 126, numa: 3 },
+    { x: x + 24, y: 96, numa: 0 },
+    { x: x + 470, y: 96, numa: 1 },
+    { x: x + 24, y: 146, numa: 2 },
+    { x: x + 470, y: 146, numa: 3 },
   ];
   const numas = [
-    { x: x + 140, y: 70, index: 0 },
-    { x: x + 280, y: 70, index: 1 },
-    { x: x + 140, y: 118, index: 2 },
-    { x: x + 280, y: 118, index: 3 },
+    { x: x + 150, y: 88, index: 0 },
+    { x: x + 300, y: 88, index: 1 },
+    { x: x + 150, y: 138, index: 2 },
+    { x: x + 300, y: 138, index: 3 },
   ];
   ddrSlots.forEach((slot, i) => {
     const id = `${prefix}-ddr${numaStart + slot.numa}`;
@@ -165,9 +165,9 @@ function socketNodes(prefix, originX, socketName, iodName, numaStart, profile, s
   box(nodes, {
     id: `${prefix}-iod${side}`,
     name: iodName,
-    x: x + 28,
-    y: 176,
-    w: 620,
+      x: x + 24,
+      y: 196,
+      w: 640,
     h: 36,
     kind: "IOD",
     role: `${socketName} 的 IO Die。Root Port 从这里接出去，再到 PCIe Switch、RAID 和 CX6。`,
@@ -183,13 +183,13 @@ function socketNodes(prefix, originX, socketName, iodName, numaStart, profile, s
     role: `${numaName(2)} 到 ${iodName} 当前 30 GB/s，没有低于标称 ${CARRIES} GB/s。图上把这条活动路径画粗，不是因为降级。`,
   });
 
-  const roots = [80, 250, 470, 560].map((dx, i) => {
+  const roots = [70, 250, 430, 590].map((dx, i) => {
     const id = `${prefix}-rp${side}-${i}`;
     box(nodes, {
       id,
       name: "Root Port",
       x: x + dx,
-      y: 224,
+      y: 246,
       w: 96,
       h: 22,
       kind: "Root Port",
@@ -222,9 +222,9 @@ function buildMachine(serverId) {
 
   const switches = [
     { id: `${prefix}-sw0`, name: "PCIe Switch 0", x: 36, ports: ["P0", "P16", "P80", "P96", "P128"], hot: prefix === "a" ? ["P128"] : [], root: left.roots[0], shown: profile.toSwitch[0] },
-    { id: `${prefix}-sw1`, name: "PCIe Switch 1", x: 330, ports: ["P0", "P16", "P80", "P96", "P128"], hot: prefix === "a" ? ["P0"] : [], root: left.roots[1], shown: profile.toSwitch[1], extraRoot: left.roots[2], extraShown: profile.toSwitch[2] },
+    { id: `${prefix}-sw1`, name: "PCIe Switch 1", x: 300, ports: ["P0", "P16", "P80", "P96", "P128"], hot: prefix === "a" ? ["P0"] : [], root: left.roots[1], shown: profile.toSwitch[1], extraRoot: left.roots[2], extraShown: profile.toSwitch[2] },
     { id: `${prefix}-sw2`, name: "PCIe Switch 2", x: 748, ports: ["P0", "P16", "P80", "P96", "P128"], hot: [], root: right.roots[0], shown: profile.toSwitch[3] },
-    { id: `${prefix}-sw3`, name: "PCIe Switch 3", x: 1040, ports: ["P0", "P16", "P80", "P96", "P128"], hot: [], root: right.roots[1], shown: 30 },
+    { id: `${prefix}-sw3`, name: "PCIe Switch 3", x: 1020, ports: ["P0", "P16", "P80", "P96", "P128"], hot: [], root: right.roots[1], shown: 30 },
   ];
   switches.forEach((sw) => {
     box(nodes, {
@@ -232,8 +232,8 @@ function buildMachine(serverId) {
       name: sw.name,
       lines: [sw.name, "Port 32"],
       x: sw.x,
-      y: 258,
-      w: 276,
+      y: 308,
+      w: 250,
       h: 78,
       kind: "PCIe Switch",
       ports: sw.ports,
@@ -265,8 +265,8 @@ function buildMachine(serverId) {
   box(nodes, {
     id: `${prefix}-raid`,
     name: "RAID",
-    x: 612,
-    y: 258,
+    x: 600,
+    y: 308,
     w: 84,
     h: 36,
     kind: "RAID",
@@ -275,8 +275,8 @@ function buildMachine(serverId) {
   box(nodes, {
     id: `${prefix}-cx6`,
     name: "CX6",
-    x: 612,
-    y: 304,
+    x: 600,
+    y: 356,
     w: 84,
     h: 36,
     kind: "CX6",
@@ -303,17 +303,17 @@ function buildMachine(serverId) {
 
   const devices = [
     ["ppu7", "PPU7", 36, `${prefix}-sw0`],
-    ["ppu6", "PPU6", 118, `${prefix}-sw0`],
-    ["nvme0", "NVMe", 210, `${prefix}-sw0`],
-    ["ppu5", "PPU5", 330, `${prefix}-sw1`],
-    ["ppu4", "PPU4", 420, `${prefix}-sw1`],
-    ["nvme1", "NVMe", 512, `${prefix}-sw1`],
+    ["ppu6", "PPU6", 124, `${prefix}-sw0`],
+    ["nvme0", "NVMe", 212, `${prefix}-sw0`],
+    ["ppu5", "PPU5", 300, `${prefix}-sw1`],
+    ["ppu4", "PPU4", 388, `${prefix}-sw1`],
+    ["nvme1", "NVMe", 476, `${prefix}-sw1`],
     ["ppu2", "PPU2", 748, `${prefix}-sw2`],
-    ["ppu3", "PPU3", 838, `${prefix}-sw2`],
-    ["nvme2", "NVMe", 928, `${prefix}-sw2`],
-    ["ppu0", "PPU0", 1040, `${prefix}-sw3`],
-    ["ppu1", "PPU1", 1130, `${prefix}-sw3`],
-    ["nvme3", "NVMe", 1220, `${prefix}-sw3`],
+    ["ppu3", "PPU3", 836, `${prefix}-sw2`],
+    ["nvme2", "NVMe", 924, `${prefix}-sw2`],
+    ["ppu0", "PPU0", 1020, `${prefix}-sw3`],
+    ["ppu1", "PPU1", 1108, `${prefix}-sw3`],
+    ["nvme3", "NVMe", 1196, `${prefix}-sw3`],
   ];
   devices.forEach(([key, name, dx, sw]) => {
     const id = `${prefix}-${key}`;
@@ -325,9 +325,9 @@ function buildMachine(serverId) {
       name,
       lines: memory ? [name, "显存 94%"] : [name],
       x: dx,
-      y: 356,
+      y: 430,
       w: 78,
-      h: 34,
+      h: 40,
       kind: isPpu ? "PPU" : "NVMe",
       emphasize: prefix === "a" && key === "nvme0",
       role: memory
@@ -358,7 +358,7 @@ function buildMachine(serverId) {
       name: `BOND${i}`,
       lines: [`BOND${i}`, `eth${i * 2}  eth${i * 2 + 1}`],
       x: 24 + (i + shifted) * 148,
-      y: 560,
+      y: 548,
       w: 136,
       h: 48,
       kind: "BOND",
@@ -370,7 +370,7 @@ function buildMachine(serverId) {
     name: "BF3",
     lines: ["BF3", "dp0"],
     x: 24 + 4 * 148,
-    y: 560,
+    y: 548,
     w: 136,
     h: 48,
     kind: "BF3",

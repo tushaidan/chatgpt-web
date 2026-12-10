@@ -503,7 +503,7 @@ function machineAnchor(node, toward) {
 function renderMachine() {
   const machine = machines[state.serverId];
   const pane = state.serverPane;
-  svg.setAttribute("viewBox", pane === "machine" ? "0 0 1400 640" : "0 0 1400 520");
+  svg.setAttribute("viewBox", pane === "machine" ? "0 0 1400 680" : "0 0 1400 520");
   svg.replaceChildren();
   el("rect", { x: 0, y: 0, width: 1400, height: 640, class: "board" }, svg);
 
@@ -534,8 +534,8 @@ function renderMachine() {
 
   if (pane === "machine") {
     for (const frame of [
-      [12, 44, 700, 390, "Socket 0"],
-      [720, 44, 668, 390, "Socket 1"],
+      [12, 44, 700, 450, "Socket 0"],
+      [720, 44, 668, 450, "Socket 1"],
     ]) {
       const g = el("g", { class: "frame" }, svg);
       el("rect", { x: frame[0], y: frame[1], width: frame[2], height: frame[3], rx: 14 }, g);
@@ -569,11 +569,11 @@ function renderMachine() {
     el("path", { d, class: "wire" }, g);
     if (link.shownGb != null) {
       const label = `${link.shownGb} GB/s`;
-      const side = link.lane === "side";
+      const host = from.kind === "DDR" ? from : to.kind === "DDR" ? to : null;
       el("text", {
-        x: side ? (x1 + x2) / 2 : (x1 + x2) / 2 + 14,
-        y: side ? Math.min(y1, y2) - 6 : (y1 + y2) / 2,
-        "text-anchor": side ? "middle" : "start",
+        x: host ? host.x + host.w / 2 : (x1 + x2) / 2 + 8,
+        y: host ? host.y - 7 : (y1 + y2) / 2,
+        "text-anchor": host ? "middle" : "start",
         "font-size": 10,
         "font-weight": 700,
         class: link.low ? "bw-low" : "bw-ok",
@@ -621,7 +621,7 @@ function renderMachine() {
 
   el("text", {
     x: 700,
-    y: pane === "machine" ? 628 : 500,
+    y: pane === "machine" ? 660 : 500,
     "text-anchor": "middle",
     "font-size": 12,
     class: "sub",
