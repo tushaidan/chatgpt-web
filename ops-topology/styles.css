@@ -369,3 +369,14 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: 0.01em; }
   stroke: #f4f8ff;
   stroke-width: 3.2;
 }
+.server-card { cursor: pointer; }
+.server-card .shape { fill: #101b2e; stroke: #8eacff; stroke-width: 1.5; }
+.bw-ok { fill: #9ddec4; }
+.bw-low { fill: #f0b429; }
+.link.is-low .wire { stroke: #f0b429; stroke-width: 2.6; }
+.machine-node.is-hot .shape { fill: #1a3058; stroke: #8eb6ff; stroke-width: 2; }
+.port-hot { fill: #b9d4ff; }
+.pane-chip { cursor: pointer; }
+.pane-chip rect { fill: #121b2d; stroke: #314864; }
+.pane-chip text { fill: #d7e4f6; pointer-events: none; }
+.pane-chip.is-on rect { fill: #1b3f73; stroke: #8eacff; }

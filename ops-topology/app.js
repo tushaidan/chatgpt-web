@@ -1,4 +1,5 @@
 import { TOPOLOGY } from "./topology-data.js";
+import { findServerItem, machines, routeFor, serverSearchItems } from "./server-fabric.js";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const { nodes, links, incidents, frames, notes, layers, cases } = TOPOLOGY;
@@ -33,6 +34,8 @@ const state = {
   active: 0,
   scroll: false,
   resultsOpen: false,
+  serverId: null,
+  serverPane: "machine",
 };
 
 const svg = document.getElementById("topo");
@@ -54,7 +57,7 @@ function el(name, attrs, parent) {
 }
 
 function itemOf(id) {
-  return nodeById.get(id) || linkById.get(id) || null;
+  return nodeById.get(id) || linkById.get(id) || findServerItem(id) || null;
 }
 
 function isLink(item) {
@@ -128,7 +131,7 @@ function relatedIds(id) {
 function matches() {
   const q = norm(state.query);
   if (!q && state.layer === "all") return [];
-  const found = [...nodes, ...links].filter(passes);
+  const found = [...nodes, ...links, ...serverSearchItems()].filter(passes);
   const rank = { down: 0, degraded: 1, healthy: 2 };
   const score = (item) => {
     if (!q) return 3;
@@ -233,7 +236,11 @@ function drawPill(parent, text, kind, x, y, anchor = "start") {
 }
 
 function renderSvg() {
-  svg.setAttribute("viewBox", TOPOLOGY.viewBox.join(" "));
+  if (state.serverId) {
+    renderMachine();
+    return;
+  }
+  svg.setAttribute("viewBox", "0 0 1280 430");
   svg.replaceChildren();
 
   const defs = el("defs", {}, svg);
@@ -251,6 +258,7 @@ function renderSvg() {
   el("rect", { x: 0, y: 0, width: 1280, height: 780, class: "board" }, svg);
 
   for (const frame of frames) {
+    if (frame.tone === "fabric" || frame.tone === "spine") continue;
     const g = el("g", { class: `frame tone-${frame.tone}` }, svg);
     el("rect", { x: frame.x, y: frame.y, width: frame.w, height: frame.h, rx: 14 }, g);
     if (frame.title) {
@@ -269,6 +277,9 @@ function renderSvg() {
   });
 
   for (const link of ranked) {
+    const fromNode = nodeById.get(link.from);
+    const toNode = nodeById.get(link.to);
+    if (!fromNode || !toNode || fromNode.layer === "fabric" || toNode.layer === "fabric") continue;
     const g = el("g", {
       id: `item-${link.id}`,
       class: visualClass(link, "link"),
@@ -291,6 +302,7 @@ function renderSvg() {
   }
 
   for (const node of nodes) {
+    if (node.layer === "fabric") continue;
     const g = el("g", {
       id: `item-${node.id}`,
       class: visualClass(node, "node"),
@@ -407,6 +419,8 @@ function renderSvg() {
     text.textContent = link.label;
   }
 
+  drawServerCards();
+
   const noteLayer = el("g", { class: "notes" }, svg);
   for (const note of notes) {
     const text = el("text", {
@@ -417,6 +431,230 @@ function renderSvg() {
     }, noteLayer);
     text.textContent = note.text;
   }
+}
+
+function drawServerCards() {
+  const cards = [
+    {
+      id: "srv-a",
+      x: 18,
+      y: 340,
+      w: 610,
+      h: 72,
+      title: "GPU 服务器 A",
+      sub: "显存 94% · 上联带宽低于标称",
+      hint: "点进整机：Socket、PCIe、PPU",
+    },
+    {
+      id: "srv-b",
+      x: 652,
+      y: 340,
+      w: 610,
+      h: 72,
+      title: "GPU 服务器 B",
+      sub: "同一套机器，带宽都在标称上",
+      hint: "点进整机看 Socket 0 / Socket 1",
+    },
+  ];
+  for (const card of cards) {
+    const g = el("g", {
+      id: `item-${card.id}`,
+      class: "node server-card",
+      tabindex: "0",
+      role: "button",
+      "data-id": card.id,
+      "aria-label": `${card.title}，${card.sub}`,
+    }, svg);
+    el("rect", { x: card.x, y: card.y, width: card.w, height: card.h, rx: 10, class: "shape" }, g);
+    el("text", {
+      x: card.x + 16,
+      y: card.y + 24,
+      "font-size": 15,
+      "font-weight": 700,
+      class: "label",
+    }, g).textContent = card.title;
+    el("text", {
+      x: card.x + 16,
+      y: card.y + 44,
+      "font-size": 12,
+      class: "sub",
+    }, g).textContent = card.sub;
+    el("text", {
+      x: card.x + 16,
+      y: card.y + 62,
+      "font-size": 11,
+      class: "sub",
+    }, g).textContent = card.hint;
+  }
+}
+
+function machineAnchor(node, toward) {
+  const cx = node.x + node.w / 2;
+  const cy = node.y + node.h / 2;
+  if (!toward) return [cx, cy];
+  const tx = toward.x + toward.w / 2;
+  const ty = toward.y + toward.h / 2;
+  if (Math.abs(tx - cx) > Math.abs(ty - cy)) {
+    return tx > cx ? [node.x + node.w, cy] : [node.x, cy];
+  }
+  return ty > cy ? [cx, node.y + node.h] : [cx, node.y];
+}
+
+function renderMachine() {
+  const machine = machines[state.serverId];
+  const pane = state.serverPane;
+  svg.setAttribute("viewBox", pane === "machine" ? "0 0 1400 640" : "0 0 1400 520");
+  svg.replaceChildren();
+  el("rect", { x: 0, y: 0, width: 1400, height: 640, class: "board" }, svg);
+
+  const panes = [
+    ["machine", "整机"],
+    ["nvlink", "NVLink"],
+    ["uplink", "光模块与 RoCE"],
+  ];
+  panes.forEach(([id, label], index) => {
+    const g = el("g", {
+      class: `pane-chip ${pane === id ? "is-on" : ""}`,
+      "data-pane": id,
+      tabindex: "0",
+      role: "button",
+    }, svg);
+    el("rect", { x: 150 + index * 150, y: 8, width: 140, height: 26, rx: 13 }, g);
+    el("text", {
+      x: 220 + index * 150,
+      y: 25,
+      "text-anchor": "middle",
+      "font-size": 12,
+      "font-weight": 700,
+    }, g).textContent = label;
+  });
+  const back = el("g", { class: "pane-chip", "data-back": "1", tabindex: "0", role: "button" }, svg);
+  el("rect", { x: 12, y: 8, width: 120, height: 26, rx: 13 }, back);
+  el("text", { x: 72, y: 25, "text-anchor": "middle", "font-size": 12, "font-weight": 700 }, back).textContent = "返回总览";
+
+  if (pane === "machine") {
+    for (const frame of [
+      [12, 44, 700, 390, "Socket 0"],
+      [720, 44, 668, 390, "Socket 1"],
+    ]) {
+      const g = el("g", { class: "frame" }, svg);
+      el("rect", { x: frame[0], y: frame[1], width: frame[2], height: frame[3], rx: 14 }, g);
+      el("text", { x: frame[0] + 16, y: frame[1] + 20, "font-size": 14, "font-weight": 700 }, g).textContent = frame[4];
+    }
+  }
+
+  const visibleNodes = machine.nodes.filter((node) => shownInPane(node, pane)).map((node) => ({ ...node }));
+  const visibleLinks = machine.links.filter((link) => shownInPane(link, pane));
+  const byId = new Map(visibleNodes.map((node) => [node.id, node]));
+  if (pane === "nvlink") layoutNvlink(visibleNodes);
+  if (pane === "uplink") layoutUplink(visibleNodes);
+
+  for (const link of visibleLinks) {
+    const from = byId.get(link.from);
+    const to = byId.get(link.to);
+    if (!from || !to) continue;
+    const [x1, y1] = machineAnchor(from, to);
+    const [x2, y2] = machineAnchor(to, from);
+    const g = el("g", {
+      id: `item-${link.id}`,
+      class: `link status-${link.status} kind-${link.kind === "NVLink" ? "nvlink" : link.kind === "RDMA" ? "rdma" : link.kind === "光链路" ? "optical" : "pcie"} ${link.low ? "is-low" : ""}`,
+      tabindex: "0",
+      role: "button",
+      "data-id": link.id,
+    }, svg);
+    const d = link.lane === "bond"
+      ? `M ${x1} ${y1} C ${x1} ${(y1 + y2) / 2}, ${x2} ${(y1 + y2) / 2}, ${x2} ${y2}`
+      : `M ${x1} ${y1} L ${x2} ${y2}`;
+    el("path", { d, class: "hit" }, g);
+    el("path", { d, class: "wire" }, g);
+    if (link.shownGb != null) {
+      const label = `${link.shownGb} GB/s`;
+      const side = link.lane === "side";
+      el("text", {
+        x: side ? (x1 + x2) / 2 : (x1 + x2) / 2 + 14,
+        y: side ? Math.min(y1, y2) - 6 : (y1 + y2) / 2,
+        "text-anchor": side ? "middle" : "start",
+        "font-size": 10,
+        "font-weight": 700,
+        class: link.low ? "bw-low" : "bw-ok",
+      }, g).textContent = label;
+    }
+  }
+
+  for (const node of visibleNodes) {
+    const g = el("g", {
+      id: `item-${node.id}`,
+      class: `node machine-node ${node.emphasize ? "is-hot" : ""} ${state.selectedId === node.id ? "is-selected" : ""}`,
+      tabindex: "0",
+      role: "button",
+      "data-id": node.id,
+      "aria-label": node.name,
+    }, svg);
+    el("rect", {
+      x: node.x, y: node.y, width: node.w, height: node.h, rx: 6, class: "shape",
+    }, g);
+    const lines = node.lines || [node.name];
+    lines.forEach((text, index) => {
+      el("text", {
+        x: node.x + node.w / 2,
+        y: node.y + (lines.length === 1 ? node.h / 2 : 16 + index * 14),
+        "text-anchor": "middle",
+        "dominant-baseline": "middle",
+        "font-size": node.h < 30 ? 10 : 12,
+        "font-weight": index === 0 ? 700 : 500,
+        class: index === 0 ? "label" : "sub",
+      }, g).textContent = text;
+    });
+    if (node.ports) {
+      node.ports.forEach((port, index) => {
+        const hot = node.hotPorts.includes(port);
+        el("text", {
+          x: node.x + 18 + index * 50,
+          y: node.y + node.h - 14,
+          "font-size": 10,
+          "font-weight": hot ? 700 : 500,
+          class: hot ? "port-hot" : "sub",
+        }, g).textContent = port;
+      });
+    }
+  }
+
+  el("text", {
+    x: 700,
+    y: pane === "machine" ? 628 : 500,
+    "text-anchor": "middle",
+    "font-size": 12,
+    class: "sub",
+  }, svg).textContent = `${machine.title} · 样例 · 线旁是当前带宽，只有低于这条线画出的标称才标黄`;
+}
+
+function shownInPane(item, pane) {
+  if (pane === "nvlink") return item.pane === "nvlink" || item.kind === "PPU";
+  if (pane === "uplink") return item.pane === "uplink" || item.kind === "CX6";
+  return (item.pane || "machine") === "machine";
+}
+
+function layoutNvlink(list) {
+  list.filter((node) => node.kind === "PPU").forEach((node, index) => {
+    const col = index % 4;
+    const row = Math.floor(index / 4);
+    node.x = 180 + col * 260;
+    node.y = 120 + row * 160;
+    node.w = 140;
+    node.h = 48;
+  });
+}
+
+function layoutUplink(list) {
+  const order = ["CX6", "光模块", "交换机"];
+  list.forEach((node) => {
+    const index = order.indexOf(node.kind);
+    if (index < 0) return;
+    node.x = 280 + index * 320;
+    node.y = 180;
+    node.w = 180;
+    node.h = 64;
+  });
 }
 
 function statusPill(status) {
@@ -453,6 +691,24 @@ function timingBlock(item) {
   `;
 }
 
+function bandwidthBlock(item) {
+  if (item.shownGb == null) {
+    if (item.from) {
+      return `<section class="timing"><h3>带宽（样例）</h3><p>这条线没有单列当前带宽，所以不会因为带宽被标成降级。</p></section>`;
+    }
+    return "";
+  }
+  const low = item.low;
+  return `
+    <section class="timing">
+      <h3>带宽（样例）</h3>
+      <p class="timing-tag ${low ? "bn-request" : "bn-tpot"}">${low ? "低于标称" : "未低于标称"}</p>
+      <p class="timing-nums">当前 <b>${item.shownGb} GB/s</b> · 这条线按 <b>${item.carriesGb} GB/s</b> 画出</p>
+      <p>${low ? "当前带宽低于这条线画出的标称，所以标成降级。" : "当前带宽没有低于标称，所以这条线不标降级。"}</p>
+    </section>
+  `;
+}
+
 function marksBlock(item) {
   const marks = (item.marks || []).filter((mark) => mark.kind !== "request" && mark.kind !== "ttft");
   if (!marks.length) return "";
@@ -475,13 +731,13 @@ function renderDetail() {
     detail.innerHTML = `
       <div class="detail-kicker">先看全图，再往下查</div>
       <h2>这条链路怎么读</h2>
-      <p class="lead">从左到右是一次推理请求的逻辑路径，下方是请求落地的 GPU 服务器，以及机内、机间的互联。这是样例拓扑，不是实时集群。</p>
+      <p class="lead">总览从左到右是请求路径，只放已经越线的 SLI。整机、PCIe、NVLink、光模块和 RoCE 在点进 GPU 服务器之后。这是样例，不是实时集群。</p>
       <ol class="steps">
         <li><b>请求入口</b>谁在调用：客服、Copilot、开放平台、夜间作业。</li>
         <li><b>AI 网关</b>接入、鉴权、令牌桶限流，再按模型把流量分开。</li>
         <li><b>模型推理</b>在线队列和批处理队列汇入连续批处理，再落到具体实例。</li>
-        <li><b>高速互联</b>机内灰虚线是 PCIe，绿线是 NVLink；机间紫线是光模块，青色折线是 RoCE / GPUDirect。</li>
-        <li><b>耗时</b>橙色是慢请求，紫色是慢首 token。同色块还有 TPOT、P99、KV 命中、prefill 挤占、显存、重试放大和 RoCE 重传。</li>
+        <li><b>越线 SLI</b>橙色是慢请求，紫色是慢 TTFT。同屏还有 TPOT、P99、KV、prefill 挤占和 429 重试放大。</li>
+        <li><b>机器</b>点下方的 GPU 服务器。里面是 Socket、NUMA、DDR、IOD、Root Port、PCIe Switch、PPU、NVMe、RAID、CX6 和 BOND。NVLink、光模块和 RoCE 从机器页进入。</li>
       </ol>
       <p class="lead">当前样例里有 <b>${degraded}</b> 个降级组件、<b>${down}</b> 个故障组件。点图上的节点或连线，或搜「掉卡」「429」「光功率」「慢请求」「TTFT」。</p>
     `;
@@ -498,8 +754,8 @@ function renderDetail() {
       <button type="button" class="text-btn" id="clear">清除</button>
     </div>
     <h2>${escapeHtml(item.name)}</h2>
-    ${timingBlock(item)}
-    ${marksBlock(item)}
+    ${item.serverId ? bandwidthBlock(item) : timingBlock(item)}
+    ${item.serverId ? "" : marksBlock(item)}
     ${incident ? incidentBlock(incident) : ""}
     <section>
       <h3>职责</h3>
@@ -537,6 +793,24 @@ function incidentBlock(incident) {
 }
 
 function neighborEntries(item) {
+  if (item.serverId) {
+    const machine = machines[item.serverId];
+    if (isLink(item)) {
+      return [item.from, item.to].map((id) => {
+        const node = machine.nodes.find((entry) => entry.id === id);
+        return { id, name: node.name, status: node.status, kind: node.kind, via: "端点" };
+      });
+    }
+    const entries = [];
+    for (const link of machine.links) {
+      if (link.from !== item.id && link.to !== item.id) continue;
+      const otherId = link.from === item.id ? link.to : link.from;
+      const other = machine.nodes.find((entry) => entry.id === otherId);
+      entries.push({ id: link.id, name: link.name, status: link.status, kind: "连线", via: link.kind });
+      if (other) entries.push({ id: other.id, name: other.name, status: other.status, kind: other.kind, via: "相连" });
+    }
+    return entries;
+  }
   if (isLink(item)) {
     return [item.from, item.to].map((id) => {
       const node = nodeById.get(id);
@@ -665,6 +939,22 @@ function render() {
 }
 
 function select(id, scroll = false) {
+  const route = routeFor(id);
+  if (route?.enter) {
+    const current = itemOf(id);
+    const stay = state.serverId === route.server && current && shownInPane(current, state.serverPane);
+    state.serverId = route.server;
+    state.serverPane = stay ? state.serverPane : (route.pane || "machine");
+    state.selectedId = route.focus;
+    state.scroll = scroll;
+    state.resultsOpen = false;
+    history.replaceState(null, "", `#${encodeURIComponent(id)}`);
+    live.textContent = `已进入${route.server === "srv-a" ? "服务器 A" : "服务器 B"}`;
+    render();
+    return;
+  }
+  state.serverId = null;
+  state.serverPane = "machine";
   state.selectedId = id;
   state.scroll = scroll;
   const next = id ? `#${encodeURIComponent(id)}` : location.pathname + location.search;
@@ -761,9 +1051,25 @@ function bind() {
   });
 
   svg.addEventListener("click", (event) => {
+    const pane = event.target.closest("[data-pane]");
+    if (pane && svg.contains(pane)) {
+      state.serverPane = pane.dataset.pane;
+      state.selectedId = null;
+      render();
+      return;
+    }
+    if (event.target.closest("[data-back]")) {
+      state.serverId = null;
+      state.serverPane = "machine";
+      select(null);
+      return;
+    }
     const target = event.target.closest("[data-id]");
-    if (!target || !svg.contains(target)) select(null);
-    else select(target.dataset.id, false);
+    if (!target || !svg.contains(target)) {
+      if (!state.serverId) select(null);
+      return;
+    }
+    select(target.dataset.id, false);
   });
   svg.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" && event.key !== " ") return;
@@ -796,5 +1102,5 @@ if (broken.length) console.error("拓扑连线缺少端点", broken);
 
 bind();
 const initial = decodeURIComponent(location.hash.replace(/^#/, ""));
-if (itemOf(initial)) select(initial, true);
+if (routeFor(initial) || itemOf(initial)) select(initial, true);
 else render();

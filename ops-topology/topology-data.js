@@ -26,12 +26,12 @@ export const TOPOLOGY = {
   incidents: [
     {
       id: "inc-gpu",
-      status: "down",
-      title: "GPU-B2 掉卡",
+      status: "degraded",
+      title: "服务器 A 有 PCIe 低于标称",
       time: "12-06 18:42 CST",
-      focus: "gpu-b2",
-      impact: "Llama-70B 实例 B 组不齐张量并行，在线容量少一半。",
-      detail: "nvidia-smi 丢失 GPU-B2，内核日志出现 Xid 79。NVSwitch B 到该卡的 NVLink 端口 down，相邻 GPU-B3 带宽下降。向量实例仍在 GPU-B0 上。",
+      focus: "srv-a",
+      impact: "Socket 0 上几条 DDR 和 PCIe 只有大约 4 GB/s，标称按 32 GB/s 画。",
+      detail: "整机图里满速大约 30 GB/s。4.29、4.70、4.00 和 1.00 GB/s 低于标称，所以那些线标黄。30 GB/s 左右的线不标降级。",
     },
     {
       id: "inc-opt",
