@@ -9,7 +9,7 @@
   --healthy: #d0d0d0;
   --degraded: #f2d338;
   --fault: #e10600;
-  --severe: #7a121c;
+  --severe: #64141e;
   --layer-entry: #7ea2d6;
   --layer-gateway: #8f7356;
   --layer-inference: #7ec8c9;
@@ -220,7 +220,7 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: 0.01em; }
 .node.layer-fabric .shape, .machine-node .shape { stroke: var(--layer-fabric); }
 .node.layer-fabric .accent, .machine-node .accent { fill: var(--layer-fabric); }
 .node.status-degraded .shape { fill: #000; stroke: var(--degraded); }
-.node.status-down .shape { fill: #000; stroke: var(--severe); stroke-width: 2.4; }
+.node.status-down .shape { fill: #140406; stroke: var(--severe); stroke-width: 3; }
 .node .accent { fill: var(--healthy); }
 .node.status-degraded .accent { fill: var(--degraded); }
 .node.status-down .accent { fill: var(--severe); }
