@@ -140,8 +140,8 @@ export const TOPOLOGY = {
       kind: "网关",
       status: "healthy",
       x: 508, y: 204, w: 280, h: 36,
-      role: "按模型名、上下文长度和实例容量，把请求分到在线队列或批处理队列。实例故障时应把权重摘掉。",
-      symptoms: ["模型名找不到返回 404", "流量仍打到已下线实例", "故障实例权重没有摘除"],
+      role: "按模型名、上下文长度和引擎容量，把请求分到在线队列或批处理队列。SGLang 或 vLLM 不接流量时，应把这条权重摘掉。",
+      symptoms: ["模型名找不到返回 404", "流量仍打到已经不接流量的引擎", "故障引擎的权重没有摘除"],
     },
     {
       id: "q-online",
@@ -152,7 +152,7 @@ export const TOPOLOGY = {
       status: "degraded",
       incidentId: "inc-limit",
       x: 896, y: 40, w: 360, h: 42,
-      role: "在线请求的等待队列。连续批处理从这里取请求合成 batch。限流后的剩余流量加上实例 B 下线，使这个队列堆积。",
+      role: "在线请求的等待队列。连续批处理从这里取请求合成 batch。限流后剩下的流量，再加上样例里 vLLM 这一路没有在接，都挤到 SGLang 前面，队列因此变长。",
       symptoms: ["队列长度持续上升", "排队时延 P99 到数秒", "到达速率高于消费速率"],
     },
     {
@@ -179,40 +179,40 @@ export const TOPOLOGY = {
     },
     {
       id: "mdl-a",
-      name: "Llama-70B 实例 A",
-      lines: ["Llama-70B 实例 A", "TP=4 · 占用服务器 A 的四张卡"],
+      name: "SGLang · Llama-70B",
+      lines: ["SGLang · Llama-70B", "TP=4 · 服务器 A"],
       layer: "inference",
-      kind: "模型实例",
+      kind: "推理引擎",
       status: "healthy",
       x: 18, y: 272, w: 390, h: 50,
       related: ["gpu-a0", "gpu-a1", "gpu-a2", "gpu-a3", "nvsw-a"],
-      role: "Llama-70B 的在线实例，张量并行 4，权重常驻服务器 A 的四张 H100。卡间 all-reduce 走 NVLink，不走 PCIe。",
-      symptoms: ["健康检查失败", "生成超时或显存 OOM", "NVLink 域和实例绑卡不一致"],
+      role: "在线对话跑在 SGLang 上，模型是 Llama-70B，张量并行 4，落在服务器 A。样例里 TPOT 和 KV 命中越线都标在这一跳。卡间 all-reduce 走 NVLink。",
+      symptoms: ["健康检查失败", "生成超时或显存 OOM", "KV 前缀几乎未命中"],
     },
     {
       id: "mdl-b",
-      name: "Llama-70B 实例 B",
-      lines: ["Llama-70B 实例 B", "TP=4 · 缺卡，实例不可用"],
+      name: "vLLM · Llama-70B",
+      lines: ["vLLM · Llama-70B", "样例里这一路未接流量"],
       layer: "inference",
-      kind: "模型实例",
+      kind: "推理引擎",
       status: "down",
       incidentId: "inc-gpu",
       x: 866, y: 272, w: 192, h: 50,
       related: ["gpu-b0", "gpu-b1", "gpu-b2", "gpu-b3", "nvsw-b"],
-      role: "Llama-70B 的另一份在线实例，同样需要服务器 B 的四张卡。GPU-B2 掉卡后，张量并行组不完整，整个实例停止服务。",
-      symptoms: ["就绪探针失败，实例无响应", "日志停在 NVLink 初始化", "路由仍可能把流量打过来"],
+      role: "另一路 Llama-70B 跑在 vLLM 上，本应落在服务器 B。样例里这一路没有在接流量，在线请求都进了 SGLang，所以前面的队列变长。",
+      symptoms: ["就绪探针失败，引擎无响应", "路由仍可能把流量打过来", "权重没有摘掉"],
     },
     {
       id: "mdl-e",
-      name: "BGE-M3 向量实例",
-      lines: ["BGE-M3 向量实例", "单卡 · 占用 GPU-B0"],
+      name: "vLLM · BGE-M3",
+      lines: ["vLLM · 嵌入", "BGE-M3 · 服务器 B"],
       layer: "inference",
-      kind: "模型实例",
+      kind: "推理引擎",
       status: "healthy",
       x: 1070, y: 272, w: 192, h: 50,
       related: ["gpu-b0"],
-      role: "嵌入模型，单卡跑在 GPU-B0，供检索和批处理向量使用。不依赖已经掉线的 GPU-B2。",
-      symptoms: ["向量维度异常", "嵌入请求超时", "GPU-B0 被抢占后实例被驱逐"],
+      role: "检索用的 BGE-M3 嵌入也跑在 vLLM 上，单卡落在服务器 B。和旁边那路没在接流量的 vLLM 对话是分开的。",
+      symptoms: ["向量维度异常", "嵌入请求超时", "和对话抢同一台机器"],
     },
     {
       id: "srv-a",
@@ -563,7 +563,7 @@ link({
   toPort: 0.45,
   route: "h",
   midX: 812,
-  role: "对话和补全被分到在线队列。实例 B 下线后，同样的到达量挤在剩余容量上，队列因此变长。",
+  role: "对话和补全被分到在线队列。样例里 vLLM 这一路没有在接，同样的到达量挤到 SGLang 上，队列因此变长。",
   symptoms: ["在线流量被错误分到批处理队列", "队列等待已经高于网关超时"],
 });
 
@@ -616,7 +616,7 @@ link({
 
 link({
   id: "sch-a",
-  name: "连续批处理 → Llama-70B 实例 A",
+  name: "连续批处理 → SGLang",
   layer: "inference",
   kind: "调度",
   from: "batcher",
@@ -625,15 +625,15 @@ link({
   toSide: "top",
   route: "v",
   midY: 258,
-  role: "在线 batch 被调度到仍健康的实例 A，落在服务器 A 的四张 GPU 上。",
-  symptoms: ["实例 A 过载，排队继续变长", "调度没有感知到服务器 A 的上联抖动"],
-  label: "调度到实例 A",
+  role: "在线 batch 调度到 SGLang，模型是 Llama-70B，落在服务器 A。",
+  symptoms: ["SGLang 过载，排队继续变长", "调度没有感知到服务器 A 的上联抖动"],
+  label: "调度到 SGLang",
   labelAt: [620, 252],
 });
 
 link({
   id: "sch-b",
-  name: "连续批处理 → Llama-70B 实例 B",
+  name: "连续批处理 → vLLM",
   layer: "inference",
   kind: "调度",
   status: "down",
@@ -646,13 +646,13 @@ link({
   toPort: 0.5,
   route: "v",
   midY: 258,
-  role: "调度仍记录着实例 B，但这条落地是断的：GPU-B2 掉卡，张量并行组不存在，请求不会在 B 上执行。",
-  symptoms: ["调度目标无响应", "请求在超时后才失败", "权重没有从故障实例摘掉"],
+  role: "调度仍记着这路 vLLM，但样例里它没有在接流量，请求不会在这里执行，会挤回 SGLang。",
+  symptoms: ["调度目标无响应", "请求在超时后才失败", "权重没有从 vLLM 摘掉"],
 });
 
 link({
   id: "sch-e",
-  name: "连续批处理 → BGE-M3 向量实例",
+  name: "连续批处理 → vLLM 嵌入",
   layer: "inference",
   kind: "调度",
   from: "batcher",
@@ -662,13 +662,13 @@ link({
   fromPort: 0.78,
   toPort: 0.5,
   route: "straight",
-  role: "嵌入请求调度到向量实例，只占用 GPU-B0，不受 GPU-B2 掉卡影响。",
-  symptoms: ["嵌入请求超时", "向量实例被对话流量挤占"],
+  role: "嵌入请求调度到 vLLM 上的 BGE-M3，和对话用的那路 vLLM 分开。",
+  symptoms: ["嵌入请求超时", "嵌入被对话流量挤占"],
 });
 
 link({
   id: "land-a",
-  name: "实例 A 落地到服务器 A",
+  name: "SGLang 落地到服务器 A",
   layer: "inference",
   kind: "调度",
   from: "mdl-a",
@@ -677,13 +677,13 @@ link({
   toSide: "top",
   route: "straight",
   arrow: false,
-  role: "实例 A 整组绑在服务器 A。点开实例可以看到它占用的四张 GPU 和 NVSwitch。",
+  role: "SGLang 这路 Llama-70B 绑在服务器 A。点服务器进入整机，看 PPU 和 PCIe。",
   symptoms: ["实例还在，服务器已不可达", "绑卡与实际 NVLink 域不一致"],
 });
 
 link({
   id: "land-b",
-  name: "实例 B 落地到服务器 B",
+  name: "vLLM 落地到服务器 B",
   layer: "inference",
   kind: "调度",
   status: "down",
@@ -696,13 +696,13 @@ link({
   toPort: 0.28,
   route: "straight",
   arrow: false,
-  role: "实例 B 本应落地在服务器 B 的四张卡上。GPU-B2 缺失后，这一落地关系是断的。",
-  symptoms: ["落地目标缺 GPU", "实例状态为不可用"],
+  role: "这路 vLLM 本应落地在服务器 B。样例里它没有在接流量。",
+  symptoms: ["落地目标没有在接流量", "引擎状态为不可用"],
 });
 
 link({
   id: "land-e",
-  name: "向量实例落地到服务器 B",
+  name: "vLLM 嵌入落地到服务器 B",
   layer: "inference",
   kind: "调度",
   from: "mdl-e",
@@ -713,8 +713,8 @@ link({
   toPort: 0.78,
   route: "straight",
   arrow: false,
-  role: "向量实例落地在同一台服务器 B，但只绑定 GPU-B0，所以服务器部分故障时它还可以服务。",
-  symptoms: ["GPU-B0 故障会单独打掉嵌入", "与实例 B 抢同一台机器的 PCIe 带宽"],
+  role: "vLLM 上的 BGE-M3 也落在服务器 B，和没在接流量的那路对话分开。",
+  symptoms: ["服务器 B 故障会打掉嵌入", "和对话抢同一台机器的 PCIe 带宽"],
 });
 
 // 服务器 A 机内
@@ -948,8 +948,8 @@ const HOP_TIMING = {
   "mdl-a": {
     requestMs: 320,
     ttftMs: 280,
-    lines: ["Llama-70B 实例 A"],
-    symptom: "首 token 约 0.3s，所以慢请求和慢 TTFT 都不在这一跳。变慢的是后面的逐 token 解码，以及 KV 几乎没有命中。",
+    lines: ["SGLang · Llama-70B"],
+    symptom: "首 token 约 0.3s，所以慢请求和慢 TTFT 都不在 SGLang 这一跳。变慢的是后面的逐 token 解码，以及 KV 几乎没有命中。",
     marks: [
       {
         kind: "tpot",
@@ -966,12 +966,12 @@ const HOP_TIMING = {
   "mdl-b": {
     requestMs: null,
     ttftMs: null,
-    symptom: "实例不可用，没有有效的请求耗时和 TTFT。慢请求样例走的是仍健康的实例 A，时间耗在队列。",
+    symptom: "这路 vLLM 样例里没有在接流量，没有有效的请求耗时和 TTFT。慢请求走的是仍在服务的 SGLang，时间耗在队列。",
   },
   "mdl-e": {
     requestMs: 45,
     ttftMs: null,
-    lines: ["BGE-M3 向量实例", "请求 45ms · TTFT —"],
+    lines: ["vLLM · 嵌入", "BGE-M3 · 45ms"],
     symptom: "向量没有首 token。这一跳几十毫秒，不是两条耗时样例的瓶颈。",
   },
 };

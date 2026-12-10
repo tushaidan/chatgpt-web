@@ -735,7 +735,7 @@ function renderDetail() {
       <ol class="steps">
         <li><b>请求入口</b>谁在调用：客服、Copilot、开放平台、夜间作业。</li>
         <li><b>AI 网关</b>接入、鉴权、令牌桶限流，再按模型把流量分开。</li>
-        <li><b>模型推理</b>在线队列和批处理队列汇入连续批处理，再落到具体实例。</li>
+        <li><b>模型推理</b>在线队列和批处理队列汇入连续批处理，再落到 SGLang 或 vLLM。</li>
         <li><b>越线 SLI</b>橙色是慢请求，紫色是慢 TTFT。同屏还有 TPOT、P99、KV、prefill 挤占和 429 重试放大。</li>
         <li><b>机器</b>点下方的 GPU 服务器。里面是 Socket、NUMA、DDR、IOD、Root Port、PCIe Switch、PPU、NVMe、RAID、CX6 和 BOND。NVLink、光模块和 RoCE 从机器页进入。</li>
       </ol>
