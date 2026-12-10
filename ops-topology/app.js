@@ -8,7 +8,7 @@ const linkById = new Map(links.map((l) => [l.id, l]));
 const incidentById = new Map(incidents.map((i) => [i.id, i]));
 const layerName = new Map(layers.map((l) => [l.id, l.name]));
 
-const STATUS_TEXT = { healthy: "健康", degraded: "降级", down: "故障" };
+const STATUS_TEXT = { healthy: "健康", degraded: "降级", down: "严重" };
 const KIND_STYLE = {
   请求路径: "request",
   调度: "schedule",
@@ -173,6 +173,7 @@ function pathOf(link) {
 
 function visualClass(item, base) {
   const classes = [base, `status-${item.status}`];
+  if (item.layer) classes.push(`layer-${item.layer}`);
   if (item.kind) classes.push(`kind-${KIND_STYLE[item.kind] || "other"}`);
   if (item.timing?.bottleneck) classes.push(`bn-${item.timing.bottleneck}`);
   if (state.selectedId) {
@@ -537,7 +538,7 @@ function renderMachine() {
       [12, 44, 700, 450, "Socket 0"],
       [720, 44, 668, 450, "Socket 1"],
     ]) {
-      const g = el("g", { class: "frame" }, svg);
+      const g = el("g", { class: "frame tone-fabric" }, svg);
       el("rect", { x: frame[0], y: frame[1], width: frame[2], height: frame[3], rx: 14 }, g);
       el("text", { x: frame[0] + 16, y: frame[1] + 20, "font-size": 14, "font-weight": 700 }, g).textContent = frame[4];
     }
@@ -584,7 +585,7 @@ function renderMachine() {
   for (const node of visibleNodes) {
     const g = el("g", {
       id: `item-${node.id}`,
-      class: `node machine-node ${node.emphasize ? "is-hot" : ""} ${state.selectedId === node.id ? "is-selected" : ""}`,
+      class: `node machine-node layer-fabric ${node.emphasize ? "is-hot" : ""} ${state.selectedId === node.id ? "is-selected" : ""}`,
       tabindex: "0",
       role: "button",
       "data-id": node.id,
@@ -702,7 +703,7 @@ function bandwidthBlock(item) {
   return `
     <section class="timing">
       <h3>带宽（样例）</h3>
-      <p class="timing-tag ${low ? "bn-request" : "bn-tpot"}">${low ? "低于标称" : "未低于标称"}</p>
+      <p class="timing-tag ${low ? "severity-degraded" : ""}">${low ? "低于标称" : "未低于标称"}</p>
       <p class="timing-nums">当前 <b>${item.shownGb} GB/s</b> · 这条线按 <b>${item.carriesGb} GB/s</b> 画出</p>
       <p>${low ? "当前带宽低于这条线画出的标称，所以标成降级。" : "当前带宽没有低于标称，所以这条线不标降级。"}</p>
     </section>
@@ -736,10 +737,10 @@ function renderDetail() {
         <li><b>请求入口</b>谁在调用：客服、Copilot、开放平台、夜间作业。</li>
         <li><b>AI 网关</b>接入、鉴权、令牌桶限流，再按模型把流量分开。</li>
         <li><b>模型推理</b>在线队列和批处理队列汇入连续批处理，再落到 SGLang 或 vLLM。</li>
-        <li><b>越线 SLI</b>橙色是慢请求，紫色是慢 TTFT。同屏还有 TPOT、P99、KV、prefill 挤占和 429 重试放大。</li>
+        <li><b>越线 SLI</b>字标在对应的那一跳上：慢请求、慢 TTFT、TPOT、P99、KV、prefill 挤占和 429 重试放大。这些字不靠颜色分级。</li>
         <li><b>机器</b>点下方的 GPU 服务器。里面是 Socket、NUMA、DDR、IOD、Root Port、PCIe Switch、PPU、NVMe、RAID、CX6 和 BOND。NVLink、光模块和 RoCE 从机器页进入。</li>
       </ol>
-      <p class="lead">当前样例里有 <b>${degraded}</b> 个降级组件、<b>${down}</b> 个故障组件。点图上的节点或连线，或搜「掉卡」「429」「光功率」「慢请求」「TTFT」。</p>
+      <p class="lead">当前样例里有 <b>${degraded}</b> 个降级组件、<b>${down}</b> 个严重组件。黄是降级，红是故障，深红是严重。点图上的节点或连线，或搜「429」「光功率」「慢请求」「TTFT」。</p>
     `;
     return;
   }
