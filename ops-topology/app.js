@@ -293,6 +293,7 @@ function renderSvg() {
     const d = pathOf(link);
     el("path", { d, class: "hit" }, g);
     const wire = el("path", { d, class: "wire" }, g);
+    el("path", { d, class: "wire flow" }, g);
     const showArrow = link.arrow !== false && (link.kind === "请求路径" || link.kind === "调度");
     if (showArrow) wire.setAttribute("marker-end", "url(#arrow)");
     for (const mark of link.marks || []) {
@@ -568,6 +569,7 @@ function renderMachine() {
       : `M ${x1} ${y1} L ${x2} ${y2}`;
     el("path", { d, class: "hit" }, g);
     el("path", { d, class: "wire" }, g);
+    el("path", { d, class: "wire flow" }, g);
     if (link.shownGb != null) {
       const label = `${link.shownGb} GB/s`;
       const host = from.kind === "DDR" ? from : to.kind === "DDR" ? to : null;
