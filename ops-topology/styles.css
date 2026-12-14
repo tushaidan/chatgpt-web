@@ -245,9 +245,11 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: 0.01em; }
 .link .hit { fill: none; stroke: rgba(0, 0, 0, 0.01); stroke-width: 14; }
 .link .wire { fill: none; stroke-width: 2; }
 .link .wire.flow {
-  stroke-dasharray: 5 9;
+  stroke: #f4f4f4;
+  stroke-width: 2.6;
+  stroke-dasharray: 8 18;
   stroke-linecap: round;
-  animation: flow 0.9s linear infinite;
+  animation: flow 1s linear infinite;
   pointer-events: none;
 }
 .kind-request .wire { stroke: var(--layer-entry); }
@@ -339,7 +341,7 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: 0.01em; }
   50% { stroke-opacity: 0.45; }
 }
 @keyframes flow {
-  to { stroke-dashoffset: -14; }
+  to { stroke-dashoffset: -26; }
 }
 
 .node.is-selected .shape,
@@ -352,6 +354,10 @@ h1 { margin: 0; font-size: 22px; font-weight: 700; letter-spacing: 0.01em; }
 .bw-ok { fill: #d5d5d5; }
 .bw-low { fill: var(--degraded); }
 .link.is-low .wire { stroke: var(--degraded); stroke-width: 2.6; }
+.link .wire.flow,
+.link.is-low .wire.flow,
+.link.status-degraded .wire.flow,
+.link.status-down .wire.flow { stroke: #f4f4f4; }
 .machine-node.is-hot .shape { fill: #000; stroke: #e4e4e4; stroke-width: 1.6; }
 .port-hot { fill: #f3f3f3; }
 .pane-chip { cursor: pointer; }
